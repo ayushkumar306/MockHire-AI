@@ -1,0 +1,165 @@
+import { describe, it, expect, vi } from 'vitest';
+import request from 'supertest';
+import { createApp } from '../src/index.js';
+import { signSessionToken } from '../src/middleware/auth.js';
+
+function createMockRedis(currentCount = 0) {
+  return {
+    multi: () => ({
+      zremrangebyscore: () => {},
+      zcard: () => {},
+      zadd: () => {},
+      pexpire: () => {},
+      exec: async () => [
+        [null, 0],
+        [null, currentCount],
+        [null, 1],
+        [null, 1]
+      ]
+    })
+  };
+}
+
+describe('MockHire API Gateway', () => {
+  it('GET /api/health returns 200 ok', async () => {
+    const app = createApp({
+      pool: { query: vi.fn() },
+      redis: createMockRedis(),
+      queue: { add: vi.fn() },
+      createSubscriber: vi.fn()
+    });
+
+    const res = await request(app).get('/api/health');
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('ok');
+  });
+
+  it('POST /api/sessions creates a session and returns JWT + problem', async () => {
+    const pool = {
+      query: vi
+        .fn()
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              problem_slug: 'two-sum',
+              title: 'Two Sum',
+              difficulty: 'easy',
+              topic: 'arrays',
+              content: 'Find two indices.',
+              metadata: { constraints: [], testCases: [], starterCode: { python: 'def solve(): pass' } }
+            }
+          ]
+        })
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              id: '11111111-1111-1111-1111-111111111111',
+              user_id: 'candidate-1',
+              topic: 'arrays',
+              difficulty: 'easy',
+              language: 'python',
+              status: 'ACTIVE',
+              current_turn: 1,
+              max_turns: 3,
+              problem_slug: 'two-sum',
+              problem_data: { title: 'Two Sum' }
+            }
+          ]
+        })
+    };
+
+    const queue = { add: vi.fn().mockResolvedValue({ id: 'job-1' }) };
+    const app = createApp({ pool, redis: createMockRedis(), queue, createSubscriber: vi.fn() });
+
+    const res = await request(app)
+      .post('/api/sessions')
+      .send({ topic: 'arrays', difficulty: 'easy', language: 'python' });
+
+    expect(res.status).toBe(201);
+    expect(res.body.sessionId).toBe('11111111-1111-1111-1111-111111111111');
+    expect(res.body.token).toBeTruthy();
+    expect(res.body.problem.title).toBe('Two Sum');
+  });
+
+  it('POST /api/sessions/:id/submit enforces JWT and enqueues BullMQ job', async () => {
+    const pool = {
+      query: vi
+        .fn()
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              id: '11111111-1111-1111-1111-111111111111',
+              topic: 'arrays',
+              difficulty: 'easy',
+              status: 'ACTIVE',
+              current_turn: 1,
+              max_turns: 3,
+              problem_slug: 'two-sum',
+              problem_data: {}
+            }
+          ]
+        })
+        .mockResolvedValueOnce({
+          rows: [{ id: '22222222-2222-2222-2222-222222222222', created_at: new Date().toISOString() }]
+        })
+    };
+    const queue = { add: vi.fn().mockResolvedValue({ id: 'job-99' }) };
+    const app = createApp({ pool, redis: createMockRedis(0), queue, createSubscriber: vi.fn() });
+
+    const unauth = await request(app)
+      .post('/api/sessions/11111111-1111-1111-1111-111111111111/submit')
+      .send({ language: 'python', code: 'print(1)' });
+    expect(unauth.status).toBe(401);
+
+    const token = signSessionToken({ userId: 'candidate-1' });
+    const authed = await request(app)
+      .post('/api/sessions/11111111-1111-1111-1111-111111111111/submit')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ language: 'python', code: 'def solve(): return []' });
+
+    expect(authed.status).toBe(202);
+    expect(authed.body.jobId).toBe('job-99');
+    expect(queue.add).toHaveBeenCalledTimes(1);
+  });
+
+  it('POST /api/sessions/:id/submit returns 429 when Redis rate limit exceeded', async () => {
+    const app = createApp({
+      pool: { query: vi.fn() },
+      redis: createMockRedis(10),
+      queue: { add: vi.fn() },
+      createSubscriber: vi.fn()
+    });
+    const token = signSessionToken({ userId: 'candidate-1' });
+
+    const res = await request(app)
+      .post('/api/sessions/11111111-1111-1111-1111-111111111111/submit')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ language: 'python', code: 'def solve(): return []' });
+
+    expect(res.status).toBe(429);
+  });
+
+  it('POST /api/sessions/:id/review enqueues RESUME_HITL job', async () => {
+    const pool = {
+      query: vi.fn().mockResolvedValueOnce({
+        rows: [{ id: '11111111-1111-1111-1111-111111111111', status: 'AWAITING_REVIEW' }]
+      })
+    };
+    const queue = { add: vi.fn().mockResolvedValue({ id: 'job-hitl-1' }) };
+    const app = createApp({ pool, redis: createMockRedis(), queue, createSubscriber: vi.fn() });
+    const token = signSessionToken({ userId: 'mentor-1' });
+
+    const res = await request(app)
+      .post('/api/sessions/11111111-1111-1111-1111-111111111111/review')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ approved: true, overrideScore: 92, reviewerNotes: 'Solid solution' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('RESUMED');
+    expect(queue.add).toHaveBeenCalledWith(
+      'resume-hitl',
+      expect.objectContaining({ type: 'RESUME_HITL', approved: true, overrideScore: 92 }),
+      expect.any(Object)
+    );
+  });
+});

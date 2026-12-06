@@ -1,0 +1,84 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { requireAuth } from '../middleware/auth.js';
+
+const submissionSchema = z.object({
+  language: z.enum(['python', 'cpp', 'java']),
+  code: z.string().min(1, 'Source code cannot be empty').max(65536, 'Source code exceeds 64KB limit')
+});
+
+export function createSubmissionsRouter({ pool, queue, rateLimiter }) {
+  const router = Router({ mergeParams: true });
+
+  router.post('/', requireAuth, rateLimiter, async (req, res, next) => {
+    try {
+      const { id: sessionId } = req.params;
+      const parsed = submissionSchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Invalid submission payload', details: parsed.error.flatten() });
+      }
+
+      const { language, code } = parsed.data;
+
+      const sessionRes = await pool.query(
+        `SELECT id, topic, difficulty, status, current_turn, max_turns, problem_slug, problem_data
+         FROM interview_sessions
+         WHERE id = $1`,
+        [sessionId]
+      );
+
+      if (sessionRes.rows.length === 0) {
+        return res.status(404).json({ error: 'Interview session not found' });
+      }
+
+      const session = sessionRes.rows[0];
+      if (session.status !== 'ACTIVE') {
+        return res.status(409).json({
+          error: `Session is currently ${session.status} and cannot accept new code submissions.`
+        });
+      }
+
+      const subInsert = await pool.query(
+        `INSERT INTO submissions (session_id, language, source_code)
+         VALUES ($1, $2, $3)
+         RETURNING id, created_at`,
+        [sessionId, language, code]
+      );
+
+      const submissionId = subInsert.rows[0].id;
+
+      const job = await queue.add(
+        'evaluate-submission',
+        {
+          type: 'EVALUATE_SUBMISSION',
+          sessionId,
+          submissionId,
+          language,
+          sourceCode: code,
+          topic: session.topic,
+          difficulty: session.difficulty,
+          problemSlug: session.problem_slug,
+          problemData: session.problem_data,
+          currentTurn: session.current_turn,
+          maxTurns: session.max_turns
+        },
+        {
+          attempts: 2,
+          backoff: { type: 'exponential', delay: 1000 },
+          removeOnComplete: 100,
+          removeOnFail: 100
+        }
+      );
+
+      return res.status(202).json({
+        submissionId,
+        jobId: String(job.id),
+        status: 'QUEUED'
+      });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  return router;
+}
