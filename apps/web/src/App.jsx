@@ -3,6 +3,7 @@ import { Award, ChevronRight, Lock, PlusCircle, ShieldCheck } from 'lucide-react
 import { CodeEditorPane } from './components/CodeEditorPane.jsx';
 import { AgentTraceTimeline } from './components/AgentTraceTimeline.jsx';
 import { ScorecardModal } from './components/ScorecardModal.jsx';
+import { AnalyticsArchiveView } from './components/AnalyticsArchiveView.jsx';
 import { useInterviewStream } from './hooks/useInterviewStream.js';
 
 const API_BASE = import.meta.env.VITE_API_URL || '';
@@ -43,6 +44,8 @@ export default function App() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [activeView, setActiveView] = useState('workspace');
+  const [archivedScorecard, setArchivedScorecard] = useState(null);
   const [errorBanner, setErrorBanner] = useState(null);
 
   const {
@@ -185,6 +188,34 @@ export default function App() {
           <span className="inline-flex items-center gap-gutter-xs rounded-sm border border-outline bg-surface-container-high px-gutter-sm py-gutter-xs font-mono text-[11px] text-on-surface-variant">
             {sessionId ? `Session #${sessionId.slice(0, 8)}` : 'Ready · SDE Track'}
           </span>
+
+          <nav
+            aria-label="Primary workspace navigation"
+            className="flex items-center gap-gutter-xs rounded-md border border-outline bg-surface-container-low p-0.5"
+          >
+            <button
+              type="button"
+              onClick={() => setActiveView('workspace')}
+              className={`rounded-sm px-gutter-md py-gutter-xs text-[12px] font-medium transition-colors ${
+                activeView === 'workspace'
+                  ? 'border border-outline-variant bg-surface-container-high text-on-surface'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              Live Workspace
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('archive')}
+              className={`rounded-sm px-gutter-md py-gutter-xs text-[12px] font-medium transition-colors ${
+                activeView === 'archive'
+                  ? 'border border-outline-variant bg-surface-container-high text-on-surface'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              Session Archive
+            </button>
+          </nav>
         </div>
 
         {/* Center: Adaptive Difficulty Progression Pill */}
@@ -274,112 +305,128 @@ export default function App() {
         </div>
       )}
 
-      {/* 2. Asymmetric Split-Screen Layout (5 cols left, 7 cols right) */}
-      <main className="grid flex-1 grid-cols-1 gap-gutter-md lg:grid-cols-12">
-        {/* Left Pane (42%): Problem Spec + LangGraph Live Execution Trace */}
-        <section className="flex flex-col gap-gutter-md lg:col-span-5">
-          {/* Upper Card: Problem Spec */}
-          <article className="flex flex-col gap-gutter-md rounded-pane border border-outline bg-surface-container/80 p-gutter-lg backdrop-blur-lg">
-            <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
-              <div className="flex items-center gap-gutter-sm">
-                <h1 className="font-headline text-[18px] font-semibold text-on-surface">
-                  {problem?.title || 'Select a topic & start interview'}
-                </h1>
-                {problem?.difficulty && (
-                  <span
-                    className={`rounded-sm border px-gutter-sm py-0.5 font-mono text-[11px] uppercase ${
-                      problem.difficulty === 'easy'
-                        ? 'border-success/30 bg-success-container text-on-success-container'
-                        : problem.difficulty === 'medium'
-                          ? 'border-warning/30 bg-warning-container text-on-warning-container'
-                          : 'border-error/30 bg-error-container text-on-error-container'
-                    }`}
-                  >
-                    {problem.difficulty}
+      {/* 2. Main Content: Live Workspace or Session Archive */}
+      {activeView === 'archive' ? (
+        <main className="flex flex-1 flex-col">
+          <AnalyticsArchiveView
+            apiBase={API_BASE}
+            token={token}
+            onSelectSession={(session) => {
+              setArchivedScorecard(session.scorecard);
+              setIsModalOpen(true);
+            }}
+          />
+        </main>
+      ) : (
+        <main className="grid flex-1 grid-cols-1 gap-gutter-md lg:grid-cols-12">
+          {/* Left Pane (42%): Problem Spec + LangGraph Live Execution Trace */}
+          <section className="flex flex-col gap-gutter-md lg:col-span-5">
+            {/* Upper Card: Problem Spec */}
+            <article className="flex flex-col gap-gutter-md rounded-pane border border-outline bg-surface-container/80 p-gutter-lg backdrop-blur-lg">
+              <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
+                <div className="flex items-center gap-gutter-sm">
+                  <h1 className="font-headline text-[18px] font-semibold text-on-surface">
+                    {problem?.title || 'Select a topic & start interview'}
+                  </h1>
+                  {problem?.difficulty && (
+                    <span
+                      className={`rounded-sm border px-gutter-sm py-0.5 font-mono text-[11px] uppercase ${
+                        problem.difficulty === 'easy'
+                          ? 'border-success/30 bg-success-container text-on-success-container'
+                          : problem.difficulty === 'medium'
+                            ? 'border-warning/30 bg-warning-container text-on-warning-container'
+                            : 'border-error/30 bg-error-container text-on-error-container'
+                      }`}
+                    >
+                      {problem.difficulty}
+                    </span>
+                  )}
+                </div>
+
+                {problem?.topic && (
+                  <span className="rounded-sm border border-outline bg-surface-container-high px-gutter-sm py-0.5 font-mono text-[11px] text-on-surface-variant">
+                    {problem.topic}
                   </span>
                 )}
               </div>
 
-              {problem?.topic && (
-                <span className="rounded-sm border border-outline bg-surface-container-high px-gutter-sm py-0.5 font-mono text-[11px] text-on-surface-variant">
-                  {problem.topic}
-                </span>
+              {problem?.description ? (
+                <p className="text-[13px] leading-relaxed text-on-surface-variant">
+                  {problem.description}
+                </p>
+              ) : (
+                <p className="text-[13px] text-on-surface-muted">
+                  Click <strong>Start Interview</strong> in the command bar above to retrieve a DSA
+                  challenge via Hybrid RAG and connect the live LangGraph SSE stream.
+                </p>
               )}
+
+              {problem?.constraints?.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-gutter-sm rounded border border-primary/30 bg-primary-container/60 px-gutter-md py-gutter-sm">
+                  <span className="font-mono text-[11px] text-on-primary-container">
+                    Constraints: {problem.constraints.join(' · ')}
+                  </span>
+                </div>
+              )}
+
+              {publicTests.length > 0 && (
+                <div className="grid grid-cols-1 gap-gutter-sm sm:grid-cols-2">
+                  {publicTests.map((tc, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-md border border-outline bg-surface-container-low p-gutter-sm font-mono text-[11px]"
+                    >
+                      <div className="text-on-surface-variant">Example {idx + 1}</div>
+                      <div className="mt-1 truncate text-on-surface">
+                        In: {JSON.stringify(tc.input)}
+                      </div>
+                      <div className="truncate text-success">
+                        Out: {JSON.stringify(tc.expected)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </article>
+
+            {/* Lower Card: LangGraph Live Execution Trace */}
+            <div className="flex-1 min-h-[380px]">
+              <AgentTraceTimeline
+                connectionStatus={connectionStatus}
+                nodeStates={nodeStates}
+                testResults={testResults}
+                followUp={followUp}
+                events={events}
+              />
             </div>
+          </section>
 
-            {problem?.description ? (
-              <p className="text-[13px] leading-relaxed text-on-surface-variant">
-                {problem.description}
-              </p>
-            ) : (
-              <p className="text-[13px] text-on-surface-muted">
-                Click <strong>Start Interview</strong> in the command bar above to retrieve a DSA
-                challenge via Hybrid RAG and connect the live LangGraph SSE stream.
-              </p>
-            )}
-
-            {problem?.constraints?.length > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-gutter-sm rounded border border-primary/30 bg-primary-container/60 px-gutter-md py-gutter-sm">
-                <span className="font-mono text-[11px] text-on-primary-container">
-                  Constraints: {problem.constraints.join(' · ')}
-                </span>
-              </div>
-            )}
-
-            {publicTests.length > 0 && (
-              <div className="grid grid-cols-1 gap-gutter-sm sm:grid-cols-2">
-                {publicTests.map((tc, idx) => (
-                  <div
-                    key={idx}
-                    className="rounded-md border border-outline bg-surface-container-low p-gutter-sm font-mono text-[11px]"
-                  >
-                    <div className="text-on-surface-variant">Example {idx + 1}</div>
-                    <div className="mt-1 truncate text-on-surface">
-                      In: {JSON.stringify(tc.input)}
-                    </div>
-                    <div className="truncate text-success">
-                      Out: {JSON.stringify(tc.expected)}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </article>
-
-          {/* Lower Card: LangGraph Live Execution Trace */}
-          <div className="flex-1 min-h-[380px]">
-            <AgentTraceTimeline
-              connectionStatus={connectionStatus}
-              nodeStates={nodeStates}
+          {/* Right Pane (58%): Monaco IDE & Zero-Trust Sandbox Console */}
+          <div className="lg:col-span-7 min-h-[640px]">
+            <CodeEditorPane
+              problem={problem}
+              language={language}
+              onLanguageChange={handleLanguageChange}
+              code={code}
+              onCodeChange={setCode}
+              onResetCode={handleResetCode}
+              onSubmit={handleSubmitCode}
+              isSubmitting={isSubmitting}
+              sessionStatus={sessionStatus}
               testResults={testResults}
-              followUp={followUp}
-              events={events}
             />
           </div>
-        </section>
-
-        {/* Right Pane (58%): Monaco IDE & Zero-Trust Sandbox Console */}
-        <div className="lg:col-span-7 min-h-[640px]">
-          <CodeEditorPane
-            problem={problem}
-            language={language}
-            onLanguageChange={handleLanguageChange}
-            code={code}
-            onCodeChange={setCode}
-            onResetCode={handleResetCode}
-            onSubmit={handleSubmitCode}
-            isSubmitting={isSubmitting}
-            sessionStatus={sessionStatus}
-            testResults={testResults}
-          />
-        </div>
-      </main>
+        </main>
+      )}
 
       <ScorecardModal
         isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        interruptData={interruptData}
-        scorecard={scorecard}
+        onClose={() => {
+          setIsModalOpen(false);
+          setArchivedScorecard(null);
+        }}
+        interruptData={archivedScorecard ? null : interruptData}
+        scorecard={archivedScorecard || scorecard}
         onSubmitReview={handleSubmitReview}
         isSubmittingReview={isSubmittingReview}
       />

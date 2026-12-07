@@ -34,6 +34,40 @@ describe('MockHire API Gateway', () => {
     expect(res.body.status).toBe('ok');
   });
 
+  it('GET /api/sessions returns recent sessions list', async () => {
+    const pool = {
+      query: vi.fn().mockResolvedValueOnce({
+        rows: [
+          {
+            id: '11111111-1111-1111-1111-111111111111',
+            user_id: 'candidate-1',
+            topic: 'graphs',
+            difficulty: 'medium',
+            language: 'python',
+            status: 'COMPLETED',
+            current_turn: 2,
+            max_turns: 3,
+            problem_slug: 'number-of-islands',
+            problem_data: { title: 'Number of Islands' },
+            scorecard: { overallScore: 88 },
+            passed_count: 3,
+            total_count: 3,
+            execution_metrics: { executionTimeMs: 42 },
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString()
+          }
+        ]
+      })
+    };
+
+    const app = createApp({ pool, redis: createMockRedis(), queue: { add: vi.fn() }, createSubscriber: vi.fn() });
+    const res = await request(app).get('/api/sessions');
+
+    expect(res.status).toBe(200);
+    expect(res.body.sessions).toHaveLength(1);
+    expect(res.body.sessions[0].problemTitle).toBe('Number of Islands');
+  });
+
   it('POST /api/sessions creates a session and returns JWT + problem', async () => {
     const pool = {
       query: vi

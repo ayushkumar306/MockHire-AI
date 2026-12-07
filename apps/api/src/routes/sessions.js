@@ -32,6 +32,51 @@ const FALLBACK_PROBLEM = {
 export function createSessionsRouter({ pool, queue }) {
   const router = Router();
 
+  router.get('/', optionalAuth, async (_req, res, next) => {
+    try {
+      const result = await pool.query(
+        `SELECT s.id, s.user_id, s.topic, s.difficulty, s.language, s.status,
+                s.current_turn, s.max_turns, s.problem_slug, s.problem_data,
+                s.scorecard, s.created_at, s.updated_at,
+                sub.passed_count, sub.total_count, sub.execution_metrics
+         FROM interview_sessions s
+         LEFT JOIN LATERAL (
+           SELECT passed_count, total_count, execution_metrics
+           FROM submissions
+           WHERE session_id = s.id
+           ORDER BY created_at DESC
+           LIMIT 1
+         ) sub ON TRUE
+         ORDER BY s.created_at DESC
+         LIMIT 50`
+      );
+
+      const sessions = result.rows.map((row) => ({
+        sessionId: row.id,
+        userId: row.user_id,
+        topic: row.topic,
+        difficulty: row.difficulty,
+        language: row.language,
+        status: row.status,
+        currentTurn: row.current_turn,
+        maxTurns: row.max_turns,
+        problemSlug: row.problem_slug,
+        problemTitle: row.problem_data?.title || row.problem_slug || 'Coding Challenge',
+        scorecard: row.scorecard || null,
+        passedCount: row.passed_count ?? row.scorecard?.passedCount ?? 0,
+        totalCount: row.total_count ?? row.scorecard?.totalCount ?? 0,
+        executionTimeMs:
+          row.execution_metrics?.executionTimeMs ?? row.scorecard?.executionTimeMs ?? 0,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at
+      }));
+
+      return res.json({ sessions });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   router.post('/', optionalAuth, async (req, res, next) => {
     try {
       const parsed = createSessionSchema.safeParse(req.body || {});

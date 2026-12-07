@@ -4,6 +4,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { AgentTraceTimeline } from '../src/components/AgentTraceTimeline.jsx';
 import { ScorecardModal } from '../src/components/ScorecardModal.jsx';
+import { AnalyticsArchiveView } from '../src/components/AnalyticsArchiveView.jsx';
 
 describe('MockHire Web Components', () => {
   it('renders AgentTraceTimeline with node status and adaptive follow-up', () => {
@@ -73,5 +74,18 @@ describe('MockHire Web Components', () => {
       overrideScore: null,
       reviewerNotes: ''
     });
+  });
+
+  it('renders AnalyticsArchiveView with sample fallback rows and triggers onSelectSession', async () => {
+    const onSelectSession = vi.fn();
+    render(<AnalyticsArchiveView apiBase="" token={null} onSelectSession={onSelectSession} />);
+
+    expect(await screen.findByText('Number of Islands')).toBeInTheDocument();
+    expect(screen.getByText('Session Archive & HITL Audit Log')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Number of Islands'));
+    expect(onSelectSession).toHaveBeenCalledWith(
+      expect.objectContaining({ problemTitle: 'Number of Islands' })
+    );
   });
 });
