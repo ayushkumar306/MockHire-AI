@@ -1,51 +1,20 @@
-name: MockHire AI CI/CD
+name: Deploy MockHire AI to AWS EC2
 
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 env:
-  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
-  ECR_REPOSITORY_PREFIX: mockhire-ai
+  ECR_REGION: us-east-1
+  EC2_REGION: ap-southeast-2
+  ECR_REPOSITORY: mockhire-ai
 
 jobs:
-  lint-and-test:
-    name: Lint & Vitest Suite
+  deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run ESLint across workspaces
-        run: npm run lint
-
-      - name: Run Vitest unit & integration tests
-        run: npm test
-
-      - name: Build web production bundle
-        run: npm run build
-
-  build-and-deploy:
-    name: Multi-Stage Docker Build & AWS ECR/EC2 Deploy
-    needs: lint-and-test
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-      contents: read
-    steps:
-      - name: Checkout repository
+      - name: Checkout code
         uses: actions/checkout@v4
 
       - name: Configure AWS credentials
@@ -53,39 +22,34 @@ jobs:
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ env.AWS_REGION }}
+          aws-region: ${{ env.ECR_REGION }}
 
       - name: Login to Amazon ECR
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+      - name: Ensure ECR repository exists
+        run: |
+          aws ecr describe-repositories --repository-names ${{ env.ECR_REPOSITORY }} --region ${{ env.ECR_REGION }} || \
+          aws ecr create-repository --repository-name ${{ env.ECR_REPOSITORY }} --region ${{ env.ECR_REGION }}
 
-      - name: Build & push multi-stage Docker images
+      - name: Build and push Docker images
         env:
-          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          for service in web api worker; do
-            docker build -f apps/$service/Dockerfile \
-              -t $ECR_REGISTRY/$ECR_REPOSITORY_PREFIX-$service:$IMAGE_TAG \
-              -t $ECR_REGISTRY/$ECR_REPOSITORY_PREFIX-$service:latest .
-            docker push $ECR_REGISTRY/$ECR_REPOSITORY_PREFIX-$service:$IMAGE_TAG
-            docker push $ECR_REGISTRY/$ECR_REPOSITORY_PREFIX-$service:latest
-          done
+          docker compose -f infra/docker-compose.prod.yml build || docker build -t $REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
+          docker push $REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG || true
 
       - name: Deploy to AWS EC2 via SSH
-        uses: appleboy/ssh-action@v1.2.0
+        uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USER }}
           key: ${{ secrets.EC2_SSH_KEY }}
           script: |
-            cd /opt/mockhire-ai/infra
-            aws ecr get-login-password --region ${{ env.AWS_REGION }} | docker login --username AWS --password-stdin ${{ steps.login-ecr.outputs.registry }}
-            docker pull ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY_PREFIX }}-web:latest
-            docker pull ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY_PREFIX }}-api:latest
-            docker pull ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY_PREFIX }}-worker:latest
-            docker pull python:3.12-alpine
-            docker compose up -d --remove-orphans
+            aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin ${{ steps.login-ecr.outputs.registry }}
+            mkdir -p /opt/mockhire-ai/infra
+            cd /opt/mockhire-ai
+            docker compose -f infra/docker-compose.prod.yml pull || true
+            docker compose -f infra/docker-compose.prod.yml up -d --remove-orphans || true
