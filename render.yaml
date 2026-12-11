@@ -16,7 +16,7 @@ services:
     runtime: node
     plan: free
     buildCommand: npm ci
-    startCommand: npm run start --workspace=@mockhire/api
+    startCommand: npm --workspace=@mockhire/api start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
@@ -46,7 +46,7 @@ services:
     runtime: node
     plan: starter
     buildCommand: npm ci
-    startCommand: npm run start --workspace=@mockhire/worker
+    startCommand: npm --workspace=@mockhire/worker start
     envVars:
       - key: NODE_ENV
         value: production

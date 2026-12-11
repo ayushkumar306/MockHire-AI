@@ -33,16 +33,23 @@ export function routeAfterEvaluate(state) {
 
 export function routeAfterAdapt(state) {
   if (state.nextAction === 'proceed_hitl') {
-    return 'hitlGate';
+    return 'prepareHitlGate';
   }
   return END;
 }
 
 export async function createCheckpointer(pool) {
   if (pool && process.env.NODE_ENV !== 'test') {
-    const checkpointer = new PostgresSaver(pool);
-    await checkpointer.setup();
-    return checkpointer;
+    try {
+      const checkpointer = new PostgresSaver(pool);
+      await checkpointer.setup();
+      return checkpointer;
+    } catch (err) {
+      console.warn(
+        '[mockhire-worker] PostgresSaver setup failed, falling back to MemorySaver:',
+        err.message
+      );
+    }
   }
   return new MemorySaver();
 }
@@ -62,6 +69,7 @@ export function buildInterviewGraph({ pool, sandboxRunner, retriever, llm, emitE
     .addNode('evaluateCode', nodes.evaluateCode)
     .addNode('followUpProbe', nodes.followUpProbe)
     .addNode('adaptDifficulty', nodes.adaptDifficulty)
+    .addNode('prepareHitlGate', nodes.prepareHitlGate)
     .addNode('hitlGate', nodes.hitlGate)
     .addNode('generateScorecard', nodes.generateScorecard)
     .addEdge(START, 'retrieveQuestion')
@@ -73,9 +81,10 @@ export function buildInterviewGraph({ pool, sandboxRunner, retriever, llm, emitE
     })
     .addEdge('followUpProbe', 'adaptDifficulty')
     .addConditionalEdges('adaptDifficulty', routeAfterAdapt, {
-      hitlGate: 'hitlGate',
+      prepareHitlGate: 'prepareHitlGate',
       [END]: END
     })
+    .addEdge('prepareHitlGate', 'hitlGate')
     .addEdge('hitlGate', 'generateScorecard')
     .addEdge('generateScorecard', END);
 

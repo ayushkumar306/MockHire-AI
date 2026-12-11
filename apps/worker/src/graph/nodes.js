@@ -332,7 +332,7 @@ export function createInterviewNodes({ pool, sandboxRunner, retriever, llm = nul
       };
     },
 
-    async hitlGate(state) {
+    async prepareHitlGate(state) {
       const { sessionId, evaluation, executionResult } = state;
       await safeEmit(sessionId, 'NODE_STARTED', {
         node: 'hitlGate',
@@ -357,6 +357,11 @@ export function createInterviewNodes({ pool, sandboxRunner, retriever, llm = nul
         }
       });
 
+      return {};
+    },
+
+    async hitlGate(state) {
+      const { sessionId, evaluation } = state;
       const reviewDecision = interrupt({
         sessionId,
         status: 'AWAITING_REVIEW',

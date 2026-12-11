@@ -11,6 +11,7 @@ import { createSubmissionsRouter } from './routes/submissions.js';
 import { createStreamRouter } from './routes/stream.js';
 import { createReviewRouter } from './routes/review.js';
 import { ensureDatabaseSchema } from './db/ensureSchema.js';
+import { createInlineExecutor } from './services/inlineExecutor.js';
 
 const { Pool } = pg;
 
@@ -61,7 +62,7 @@ export function createCorsOriginValidator(rawCorsOrigin = process.env.CORS_ORIGI
   };
 }
 
-export function createApp({ pool, redis, queue, createSubscriber, corsOrigin } = {}) {
+export function createApp({ pool, redis, queue, createSubscriber, corsOrigin, inlineExecutor } = {}) {
   const app = express();
 
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
@@ -81,14 +82,22 @@ export function createApp({ pool, redis, queue, createSubscriber, corsOrigin } =
     maxRequests: Number(process.env.RATE_LIMIT_MAX_SUBMISSIONS || 10)
   });
 
+  const activeInlineExecutor = inlineExecutor || createInlineExecutor({ pool, redis });
+
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', service: 'mockhire-api', timestamp: new Date().toISOString() });
   });
 
   app.use('/api/sessions', createSessionsRouter({ pool, queue }));
-  app.use('/api/sessions/:id/submit', createSubmissionsRouter({ pool, queue, rateLimiter }));
+  app.use(
+    '/api/sessions/:id/submit',
+    createSubmissionsRouter({ pool, queue, rateLimiter, inlineExecutor: activeInlineExecutor })
+  );
   app.use('/api/sessions/:id/stream', createStreamRouter({ createSubscriber }));
-  app.use('/api/sessions/:id/review', createReviewRouter({ pool, queue }));
+  app.use(
+    '/api/sessions/:id/review',
+    createReviewRouter({ pool, queue, inlineExecutor: activeInlineExecutor })
+  );
 
   app.use((err, _req, res, _next) => {
     console.error('[mockhire-api] Unhandled error:', err);
@@ -107,10 +116,15 @@ async function start() {
   await ensureDatabaseSchema(pool);
 
   const redisUrl = process.env.REDIS_URL || 'redis://localhost:6379';
-  const redis = new Redis(redisUrl);
-  const bullConnection = new Redis(redisUrl, { maxRetriesPerRequest: null });
+  const redis = new Redis(redisUrl, { lazyConnect: false, retryStrategy: (times) => Math.min(times * 500, 5000) });
+  const bullConnection = new Redis(redisUrl, {
+    maxRetriesPerRequest: null,
+    retryStrategy: (times) => Math.min(times * 500, 5000)
+  });
+  redis.on('error', (err) => console.warn('[mockhire-api] Redis notice:', err.message));
+  bullConnection.on('error', (err) => console.warn('[mockhire-api] BullMQ Redis notice:', err.message));
   const queue = new Queue('interview-jobs', { connection: bullConnection });
-  const createSubscriber = () => new Redis(redisUrl);
+  const createSubscriber = () => new Redis(redisUrl, { retryStrategy: (times) => Math.min(times * 500, 5000) });
 
   const app = createApp({ pool, redis, queue, createSubscriber });
   const port = Number(process.env.PORT || 3001);

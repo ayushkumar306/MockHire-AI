@@ -9,6 +9,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@mockhire/worker": "*",
     "bullmq": "^5.34.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",

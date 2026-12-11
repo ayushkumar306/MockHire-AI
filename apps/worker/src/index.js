@@ -31,8 +31,17 @@ export function createWorkerRuntime({ pool, redisPub, connection, sandboxRunner,
     const config = { configurable: { thread_id: sessionId } };
 
     if (type === 'EVALUATE_SUBMISSION') {
-      const { submissionId, language, sourceCode, problemSlug, problemData, topic, difficulty, currentTurn, maxTurns } =
-        job.data;
+      const {
+        submissionId,
+        language,
+        sourceCode,
+        problemSlug,
+        problemData,
+        topic,
+        difficulty,
+        currentTurn,
+        maxTurns
+      } = job.data;
 
       await activeGraph.invoke(
         {
@@ -98,8 +107,13 @@ async function start() {
   });
 
   const redisUrl = process.env.REDIS_URL || 'redis://localhost:6379';
-  const redisPub = new Redis(redisUrl);
-  const connection = new Redis(redisUrl, { maxRetriesPerRequest: null });
+  const redisPub = new Redis(redisUrl, { retryStrategy: (times) => Math.min(times * 500, 5000) });
+  const connection = new Redis(redisUrl, {
+    maxRetriesPerRequest: null,
+    retryStrategy: (times) => Math.min(times * 500, 5000)
+  });
+  redisPub.on('error', (err) => console.warn('[mockhire-worker] Redis pub notice:', err.message));
+  connection.on('error', (err) => console.warn('[mockhire-worker] BullMQ Redis notice:', err.message));
 
   const sandboxRunner = new DockerSandboxRunner();
   const retriever = new HybridRetriever({ pool });

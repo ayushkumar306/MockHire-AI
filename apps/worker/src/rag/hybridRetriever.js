@@ -46,11 +46,30 @@ export class HybridRetriever {
       }
     }
 
-    const { rows } = await this.pool.query(
-      `SELECT id, problem_slug, chunk_type, title, difficulty, topic, content, metadata, rrf_score
-       FROM hybrid_rrf_search($1, $2::vector, $3, $4, $5)`,
-      [queryText || '', vectorLiteral, topic, matchCount, rrfK]
-    );
+    let rows = [];
+    try {
+      const result = await this.pool.query(
+        `SELECT id, problem_slug, chunk_type, title, difficulty, topic, content, metadata, rrf_score
+         FROM hybrid_rrf_search($1, $2::vector, $3, $4, $5)`,
+        [queryText || '', vectorLiteral, topic, matchCount, rrfK]
+      );
+      rows = result.rows;
+    } catch {
+      // Fallback if pgvector or hybrid_rrf_search is unavailable on managed Postgres
+      try {
+        const fallbackRes = await this.pool.query(
+          `SELECT id, problem_slug, chunk_type, title, difficulty, topic, content, metadata, 0.5::double precision AS rrf_score
+           FROM knowledge_chunks
+           WHERE ($1::text IS NULL OR topic ILIKE '%' || $1 || '%')
+           ORDER BY created_at ASC
+           LIMIT $2`,
+          [topic, matchCount]
+        );
+        rows = fallbackRes.rows;
+      } catch {
+        rows = [];
+      }
+    }
 
     let webFallback = [];
     if (rows.length < 2 && this.tavily && queryText) {

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
+import { localEventBus } from '../services/inlineExecutor.js';
 
 export function createStreamRouter({ createSubscriber }) {
   const router = Router({ mergeParams: true });
@@ -16,17 +17,15 @@ export function createStreamRouter({ createSubscriber }) {
 
     res.write(`: connected to ${sessionId}\n\n`);
 
-    const subscriber = createSubscriber();
     let closed = false;
-
     const keepaliveTimer = setInterval(() => {
       if (!closed) {
         res.write(': keepalive\n\n');
       }
     }, 15_000);
 
-    const onMessage = (incomingChannel, message) => {
-      if (closed || incomingChannel !== channel) return;
+    const writeSsePayload = (message) => {
+      if (closed) return;
       try {
         const parsed = JSON.parse(message);
         const eventType = parsed.type || 'message';
@@ -36,18 +35,41 @@ export function createStreamRouter({ createSubscriber }) {
       }
     };
 
-    subscriber.on('message', onMessage);
-    await subscriber.subscribe(channel);
+    const onLocalMessage = (message) => writeSsePayload(message);
+    localEventBus.on(channel, onLocalMessage);
+
+    let subscriber = null;
+    const onRedisMessage = (incomingChannel, message) => {
+      if (incomingChannel === channel) {
+        writeSsePayload(message);
+      }
+    };
+
+    if (typeof createSubscriber === 'function') {
+      try {
+        subscriber = createSubscriber();
+        subscriber.on('error', () => {
+          // Prevent unhandled Redis subscriber errors from crashing SSE route
+        });
+        subscriber.on('message', onRedisMessage);
+        await subscriber.subscribe(channel);
+      } catch {
+        // Local event bus continues working even if Redis Pub/Sub is unavailable
+      }
+    }
 
     req.on('close', async () => {
       closed = true;
       clearInterval(keepaliveTimer);
-      subscriber.off('message', onMessage);
-      try {
-        await subscriber.unsubscribe(channel);
-        await subscriber.quit();
-      } catch {
-        // Ignore teardown errors
+      localEventBus.off(channel, onLocalMessage);
+      if (subscriber) {
+        subscriber.off('message', onRedisMessage);
+        try {
+          await subscriber.unsubscribe(channel);
+          await subscriber.quit();
+        } catch {
+          // Ignore teardown errors
+        }
       }
       res.end();
     });

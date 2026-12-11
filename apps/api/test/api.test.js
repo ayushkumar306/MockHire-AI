@@ -213,4 +213,89 @@ describe('MockHire API Gateway', () => {
       check('https://evil.example.com').then((r) => expect(r.err).toBeInstanceOf(Error))
     ]);
   });
+
+  it('returns 503 with clear error when Redis queue check fails on submit', async () => {
+    const pool = {
+      query: vi.fn().mockResolvedValueOnce({
+        rows: [
+          {
+            id: '11111111-1111-1111-1111-111111111111',
+            topic: 'arrays',
+            difficulty: 'easy',
+            status: 'ACTIVE',
+            current_turn: 1,
+            max_turns: 3,
+            problem_slug: 'two-sum',
+            problem_data: {}
+          }
+        ]
+      })
+    };
+    const queue = {
+      getWorkers: vi.fn().mockRejectedValue(new Error('ECONNREFUSED')),
+      add: vi.fn()
+    };
+    const app = createApp({ pool, redis: createMockRedis(0), queue, createSubscriber: vi.fn() });
+    const token = signSessionToken({ userId: 'candidate-1' });
+
+    const res = await request(app)
+      .post('/api/sessions/11111111-1111-1111-1111-111111111111/submit')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ language: 'python', code: 'def solve(): return []' });
+
+    expect(res.status).toBe(503);
+    expect(res.body.error).toContain('Redis task queue unreachable');
+  });
+
+  it('falls back to inline execution when no active BullMQ worker is detected', async () => {
+    const pool = {
+      query: vi
+        .fn()
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              id: '11111111-1111-1111-1111-111111111111',
+              topic: 'arrays',
+              difficulty: 'easy',
+              status: 'ACTIVE',
+              current_turn: 1,
+              max_turns: 3,
+              problem_slug: 'two-sum',
+              problem_data: {}
+            }
+          ]
+        })
+        .mockResolvedValueOnce({
+          rows: [{ id: '22222222-2222-2222-2222-222222222222', created_at: new Date().toISOString() }]
+        })
+    };
+    const queue = {
+      getWorkers: vi.fn().mockResolvedValue([]),
+      add: vi.fn()
+    };
+    const inlineExecutor = {
+      runEvaluation: vi.fn().mockResolvedValue({ status: 'EVALUATED' }),
+      runResumeHitl: vi.fn().mockResolvedValue({ status: 'RESUMED' })
+    };
+    const app = createApp({
+      pool,
+      redis: createMockRedis(0),
+      queue,
+      createSubscriber: vi.fn(),
+      inlineExecutor
+    });
+    const token = signSessionToken({ userId: 'candidate-1' });
+
+    const res = await request(app)
+      .post('/api/sessions/11111111-1111-1111-1111-111111111111/submit')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ language: 'python', code: 'def solve(): return []' });
+
+    expect(res.status).toBe(202);
+    expect(res.body.executionMode).toBe('inline');
+    expect(queue.add).not.toHaveBeenCalled();
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(inlineExecutor.runEvaluation).toHaveBeenCalledTimes(1);
+  });
 });

@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.js';
+import { resolveExecutionMode } from '../services/inlineExecutor.js';
 
 const submissionSchema = z.object({
   language: z.enum(['python', 'cpp', 'java']),
   code: z.string().min(1, 'Source code cannot be empty').max(65536, 'Source code exceeds 64KB limit')
 });
 
-export function createSubmissionsRouter({ pool, queue, rateLimiter }) {
+export function createSubmissionsRouter({ pool, queue, rateLimiter, inlineExecutor }) {
   const router = Router({ mergeParams: true });
 
   router.post('/', requireAuth, rateLimiter, async (req, res, next) => {
@@ -38,6 +39,11 @@ export function createSubmissionsRouter({ pool, queue, rateLimiter }) {
         });
       }
 
+      const execPlan = await resolveExecutionMode(queue);
+      if (execPlan.mode === 'error') {
+        return res.status(503).json({ error: execPlan.error });
+      }
+
       const subInsert = await pool.query(
         `INSERT INTO submissions (session_id, language, source_code)
          VALUES ($1, $2, $3)
@@ -46,35 +52,55 @@ export function createSubmissionsRouter({ pool, queue, rateLimiter }) {
       );
 
       const submissionId = subInsert.rows[0].id;
+      const jobPayload = {
+        type: 'EVALUATE_SUBMISSION',
+        sessionId,
+        submissionId,
+        language,
+        sourceCode: code,
+        topic: session.topic,
+        difficulty: session.difficulty,
+        problemSlug: session.problem_slug,
+        problemData: session.problem_data,
+        currentTurn: session.current_turn,
+        maxTurns: session.max_turns
+      };
 
-      const job = await queue.add(
-        'evaluate-submission',
-        {
-          type: 'EVALUATE_SUBMISSION',
-          sessionId,
+      if (execPlan.mode === 'inline' && inlineExecutor) {
+        const inlineJobId = `inline-${submissionId.slice(0, 8)}`;
+        setImmediate(() => {
+          inlineExecutor.runEvaluation(jobPayload).catch((err) => {
+            console.error('[mockhire-api] Inline evaluation error:', err.message);
+          });
+        });
+
+        return res.status(202).json({
           submissionId,
-          language,
-          sourceCode: code,
-          topic: session.topic,
-          difficulty: session.difficulty,
-          problemSlug: session.problem_slug,
-          problemData: session.problem_data,
-          currentTurn: session.current_turn,
-          maxTurns: session.max_turns
-        },
-        {
+          jobId: inlineJobId,
+          status: 'QUEUED',
+          executionMode: 'inline'
+        });
+      }
+
+      try {
+        const job = await queue.add('evaluate-submission', jobPayload, {
           attempts: 2,
           backoff: { type: 'exponential', delay: 1000 },
           removeOnComplete: 100,
           removeOnFail: 100
-        }
-      );
+        });
 
-      return res.status(202).json({
-        submissionId,
-        jobId: String(job.id),
-        status: 'QUEUED'
-      });
+        return res.status(202).json({
+          submissionId,
+          jobId: String(job.id),
+          status: 'QUEUED',
+          executionMode: 'worker'
+        });
+      } catch (queueErr) {
+        return res.status(503).json({
+          error: `Failed to enqueue evaluation job to Redis queue: ${queueErr.message}`
+        });
+      }
     } catch (error) {
       return next(error);
     }
