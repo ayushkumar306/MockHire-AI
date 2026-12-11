@@ -40,13 +40,15 @@ jobs:
               sudo curl -SL "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-$(uname -m)" -o /usr/local/lib/docker/cli-plugins/docker-compose
               sudo chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
             fi
-            cd /home/ec2-user/mockhire-ai
-            if [ -f infra/docker-compose.prod.yml ]; then
-              sudo docker compose -f infra/docker-compose.prod.yml up -d --build --remove-orphans
-            elif [ -f docker-compose.yml ]; then
-              sudo docker compose up -d --build --remove-orphans
-            else
-              sudo docker build -t mockhire-ai:latest .
-              sudo docker rm -f mockhire-ai 2>/dev/null || true
-              sudo docker run -d --name mockhire-ai --restart unless-stopped -p 80:3000 mockhire-ai:latest
+
+            mkdir -p /home/ec2-user/mockhire-env
+            if [ ! -f /home/ec2-user/mockhire-env/.env ]; then
+              cp /home/ec2-user/mockhire-ai/.env.example /home/ec2-user/mockhire-env/.env
+              sed -i 's|NODE_ENV=development|NODE_ENV=production|g' /home/ec2-user/mockhire-env/.env
+              sed -i 's|http://localhost:5173|http://15.135.67.235|g' /home/ec2-user/mockhire-env/.env
+              sed -i 's|http://localhost:3001|http://15.135.67.235|g' /home/ec2-user/mockhire-env/.env
             fi
+            cp /home/ec2-user/mockhire-env/.env /home/ec2-user/mockhire-ai/.env
+
+            cd /home/ec2-user/mockhire-ai
+            sudo docker compose -f infra/docker-compose.yml up -d --build --remove-orphans
