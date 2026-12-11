@@ -91,14 +91,14 @@ describe('MockHire Web Components', () => {
     );
   });
 
-  it('normalizes VITE_API_URL trailing slashes and builds REST/SSE paths cleanly', () => {
-    expect(getApiBaseUrl('https://mockhire-api.onrender.com///')).toBe(
-      'https://mockhire-api.onrender.com'
+  it('normalizes VITE_API_URL trailing slashes and defaults to Render backend URL', () => {
+    expect(getApiBaseUrl('https://mockhire-ai-d2ga.onrender.com///')).toBe(
+      'https://mockhire-ai-d2ga.onrender.com'
     );
-    expect(buildApiUrl('/api/sessions/123/stream', 'https://mockhire-api.onrender.com/')).toBe(
-      'https://mockhire-api.onrender.com/api/sessions/123/stream'
+    expect(buildApiUrl('/api/sessions/123/stream', 'https://mockhire-ai-d2ga.onrender.com/')).toBe(
+      'https://mockhire-ai-d2ga.onrender.com/api/sessions/123/stream'
     );
-    expect(buildApiUrl('/api/sessions', '')).toBe('/api/sessions');
+    expect(buildApiUrl('/api/sessions', '')).toBe('https://mockhire-ai-d2ga.onrender.com/api/sessions');
   });
 
   it('renders readable test-case diff cards in CodeEditorPane', () => {

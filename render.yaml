@@ -35,7 +35,7 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: CORS_ORIGIN
-        value: https://*.vercel.app,http://localhost:5173
+        value: https://mock-hire-ai-xi.vercel.app,https://*.vercel.app,http://localhost:5173
       - key: OPENAI_API_KEY
         sync: false
       - key: TAVILY_API_KEY

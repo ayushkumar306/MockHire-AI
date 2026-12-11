@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Activity, CheckCircle2, Database, Search, ShieldCheck, TrendingUp } from 'lucide-react';
-import { buildApiUrl } from '../config/api.js';
+import { buildApiUrl, getApiBaseUrl } from '../config/api.js';
 
 const SAMPLE_SESSIONS = [
   {
@@ -179,7 +179,7 @@ function normalizeSession(raw) {
   };
 }
 
-export function AnalyticsArchiveView({ apiBase = '', token = null, onSelectSession }) {
+export function AnalyticsArchiveView({ apiBase = getApiBaseUrl(), token = null, onSelectSession }) {
   const [sessions, setSessions] = useState(SAMPLE_SESSIONS);
   const [dataSource, setDataSource] = useState('sample');
   const [isLoading, setIsLoading] = useState(true);

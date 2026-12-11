@@ -24,16 +24,17 @@ function escapeRegex(str) {
  */
 export function createCorsOriginValidator(rawCorsOrigin = process.env.CORS_ORIGIN) {
   const trimmed = (rawCorsOrigin || '').trim();
-  if (!trimmed || trimmed === '*') {
+  if (trimmed === '*') {
     return true;
   }
 
   const patterns = new Set(
     trimmed
       .split(',')
-      .map((s) => s.trim())
+      .map((s) => s.trim().replace(/\/+$/, ''))
       .filter(Boolean)
   );
+  patterns.add('https://mock-hire-ai-xi.vercel.app');
   patterns.add('http://localhost:5173');
 
   const matchers = Array.from(patterns).map((pattern) => {
@@ -51,7 +52,8 @@ export function createCorsOriginValidator(rawCorsOrigin = process.env.CORS_ORIGI
     if (!origin) {
       return callback(null, true);
     }
-    const allowed = matchers.some((fn) => fn(origin));
+    const normalizedOrigin = origin.trim().replace(/\/+$/, '');
+    const allowed = matchers.some((fn) => fn(normalizedOrigin));
     if (allowed) {
       return callback(null, true);
     }
@@ -62,11 +64,13 @@ export function createCorsOriginValidator(rawCorsOrigin = process.env.CORS_ORIGI
 export function createApp({ pool, redis, queue, createSubscriber, corsOrigin } = {}) {
   const app = express();
 
-  app.use(helmet());
+  app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
   app.use(
     cors({
       origin: createCorsOriginValidator(corsOrigin),
-      credentials: true
+      credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization']
     })
   );
   app.use(express.json({ limit: '128kb' }));

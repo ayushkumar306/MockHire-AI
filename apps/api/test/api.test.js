@@ -197,8 +197,8 @@ describe('MockHire API Gateway', () => {
     );
   });
 
-  it('validates comma-separated and *.vercel.app wildcard CORS origins', () => {
-    const validator = createCorsOriginValidator('https://*.vercel.app, https://mockhire.dev');
+  it('validates https://mock-hire-ai-xi.vercel.app and comma-separated CORS origins with trailing slashes trimmed', () => {
+    const validator = createCorsOriginValidator('https://custom-app.vercel.app/, https://mockhire.dev/');
 
     const check = (origin) =>
       new Promise((resolve) => {
@@ -206,7 +206,8 @@ describe('MockHire API Gateway', () => {
       });
 
     return Promise.all([
-      check('https://mockhire-preview-123.vercel.app').then((r) => expect(r.allowed).toBe(true)),
+      check('https://mock-hire-ai-xi.vercel.app').then((r) => expect(r.allowed).toBe(true)),
+      check('https://custom-app.vercel.app').then((r) => expect(r.allowed).toBe(true)),
       check('https://mockhire.dev').then((r) => expect(r.allowed).toBe(true)),
       check('http://localhost:5173').then((r) => expect(r.allowed).toBe(true)),
       check('https://evil.example.com').then((r) => expect(r.err).toBeInstanceOf(Error))

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { buildApiUrl } from '../config/api.js';
+import { buildApiUrl, getApiBaseUrl } from '../config/api.js';
 
 const EVENT_TYPES = [
   'NODE_STARTED',
@@ -11,7 +11,7 @@ const EVENT_TYPES = [
   'WORKER_ERROR'
 ];
 
-export function useInterviewStream({ sessionId, token, apiBase = '' }) {
+export function useInterviewStream({ sessionId, token, apiBase = getApiBaseUrl() }) {
   const [connectionStatus, setConnectionStatus] = useState('disconnected');
   const [events, setEvents] = useState([]);
   const [nodeStates, setNodeStates] = useState({});
