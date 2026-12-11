@@ -87,8 +87,8 @@ export class DockerSandboxRunner {
           PidsLimit: 64,
           ReadonlyRootfs: true,
           Tmpfs: {
-            '/tmp': 'rw,noexec,nosuid,size=64m',
-            '/work': 'rw,exec,nosuid,nodev,size=64m'
+            '/tmp': 'rw,noexec,nosuid,size=64m,mode=1777',
+            '/work': 'rw,exec,nosuid,nodev,size=64m,uid=1000,gid=1000'
           },
           CapDrop: ['ALL'],
           SecurityOpt: ['no-new-privileges']

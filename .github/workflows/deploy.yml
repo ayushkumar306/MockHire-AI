@@ -59,4 +59,5 @@ jobs:
             cp /home/ec2-user/mockhire-env/.env /home/ec2-user/mockhire-ai/.env
 
             cd /home/ec2-user/mockhire-ai
+            sudo docker pull python:3.12-alpine || true
             sudo docker compose -f infra/docker-compose.yml up -d --build --remove-orphans
