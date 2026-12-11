@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Activity, CheckCircle2, Database, Search, ShieldCheck, TrendingUp } from 'lucide-react';
+import { buildApiUrl } from '../config/api.js';
 
 const SAMPLE_SESSIONS = [
   {
@@ -192,7 +193,7 @@ export function AnalyticsArchiveView({ apiBase = '', token = null, onSelectSessi
       setIsLoading(true);
       try {
         const headers = token ? { Authorization: `Bearer ${token}` } : {};
-        const res = await fetch(`${apiBase}/api/sessions`, { headers });
+        const res = await fetch(buildApiUrl('/api/sessions', apiBase), { headers });
         const text = await res.text();
         if (!res.ok || !text.trim()) {
           throw new Error('Backend archive unavailable');

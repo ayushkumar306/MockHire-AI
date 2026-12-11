@@ -1,15 +1,72 @@
-import React, { useState, useEffect } from 'react';
-import { Award, ChevronRight, Lock, PlusCircle, ShieldCheck } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Award,
+  ChevronRight,
+  Loader2,
+  Lock,
+  PlusCircle,
+  ShieldCheck,
+  Sparkles,
+  X
+} from 'lucide-react';
 import { CodeEditorPane } from './components/CodeEditorPane.jsx';
 import { AgentTraceTimeline } from './components/AgentTraceTimeline.jsx';
 import { ScorecardModal } from './components/ScorecardModal.jsx';
 import { AnalyticsArchiveView } from './components/AnalyticsArchiveView.jsx';
 import { useInterviewStream } from './hooks/useInterviewStream.js';
+import { buildApiUrl, getApiBaseUrl } from './config/api.js';
 
-const API_BASE = import.meta.env.VITE_API_URL || '';
+const API_BASE = getApiBaseUrl();
 
+const ROLES = [
+  { id: 'sde-1', label: 'SDE-1' },
+  { id: 'sde-2', label: 'SDE-2' },
+  { id: 'staff', label: 'Staff Engineer' },
+  { id: 'ml-engineer', label: 'ML Engineer' }
+];
 const TOPICS = ['arrays', 'graphs', 'dynamic-programming', 'intervals'];
 const DIFFICULTIES = ['easy', 'medium', 'hard'];
+
+const DEFAULT_STARTER_TEMPLATES = {
+  python: `def solve(nums: list[int], target: int) -> list[int]:
+    # Write your solution inside solve(...)
+    seen = {}
+    for i, n in enumerate(nums):
+        if target - n in seen:
+            return [seen[target - n], i]
+        seen[n] = i
+    return []
+`,
+  cpp: `#include <vector>
+#include <unordered_map>
+using namespace std;
+
+vector<int> solve(vector<int>& nums, int target) {
+    unordered_map<int, int> seen;
+    for (int i = 0; i < (int)nums.size(); ++i) {
+        int need = target - nums[i];
+        if (seen.count(need)) return {seen[need], i};
+        seen[nums[i]] = i;
+    }
+    return {};
+}
+`,
+  java: `import java.util.*;
+
+class Solution {
+    public int[] solve(int[] nums, int target) {
+        Map<Integer, Integer> seen = new HashMap<>();
+        for (int i = 0; i < nums.length; i++) {
+            int need = target - nums[i];
+            if (seen.containsKey(need)) return new int[]{seen.get(need), i};
+            seen.put(nums[i], i);
+        }
+        return new int[]{};
+    }
+}
+`
+};
+
 const OFFLINE_API_MESSAGE = 'Backend API offline — ensure api, postgres, and redis are running';
 
 async function parseApiResponse(res, fallbackMessage) {
@@ -31,7 +88,21 @@ async function parseApiResponse(res, fallbackMessage) {
   return data;
 }
 
+function deriveLiveStatus({ sessionId, sessionStatus, isSubmitting, nodeStates }) {
+  if (!sessionId) return { label: 'READY', tone: 'neutral' };
+  if (sessionStatus === 'COMPLETED') return { label: 'COMPLETED', tone: 'success' };
+  if (sessionStatus === 'AWAITING_REVIEW') return { label: 'AWAITING REVIEW', tone: 'warning' };
+  if (nodeStates?.runSandbox?.status === 'running') {
+    return { label: 'RUNNING SANDBOX', tone: 'secondary' };
+  }
+  if (isSubmitting || Object.values(nodeStates || {}).some((n) => n?.status === 'running')) {
+    return { label: 'QUEUED / EVALUATING', tone: 'secondary' };
+  }
+  return { label: 'ACTIVE', tone: 'primary' };
+}
+
 export default function App() {
+  const [role, setRole] = useState('sde-1');
   const [topic, setTopic] = useState('arrays');
   const [difficulty, setDifficulty] = useState('medium');
   const [language, setLanguage] = useState('python');
@@ -39,7 +110,7 @@ export default function App() {
   const [token, setToken] = useState(null);
   const [sessionStatus, setSessionStatus] = useState('ACTIVE');
   const [problem, setProblem] = useState(null);
-  const [code, setCode] = useState('# Start an interview session to load your problem\n');
+  const [code, setCode] = useState(DEFAULT_STARTER_TEMPLATES.python);
   const [isStarting, setIsStarting] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
@@ -73,15 +144,31 @@ export default function App() {
     }
   }, [scorecard]);
 
+  const liveBadge = useMemo(
+    () => deriveLiveStatus({ sessionId, sessionStatus, isSubmitting, nodeStates }),
+    [sessionId, sessionStatus, isSubmitting, nodeStates]
+  );
+
+  const isEvaluating =
+    sessionId !== null &&
+    sessionStatus === 'ACTIVE' &&
+    Object.values(nodeStates || {}).some((n) => n?.status === 'running');
+
   const handleStartSession = async () => {
     setErrorBanner(null);
     setIsStarting(true);
+    setActiveView('workspace');
     resetStream();
     try {
-      const res = await fetch(`${API_BASE}/api/sessions`, {
+      const res = await fetch(buildApiUrl('/api/sessions', API_BASE), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ topic, difficulty, language })
+        body: JSON.stringify({
+          topic,
+          difficulty,
+          language,
+          userId: `${role}-candidate`
+        })
       });
       const data = await parseApiResponse(res, 'Failed to initialize session');
 
@@ -89,7 +176,9 @@ export default function App() {
       setToken(data.token);
       setSessionStatus(data.status || 'ACTIVE');
       setProblem(data.problem);
-      setCode(data.problem?.starterCode?.[language] || '');
+      setCode(
+        data.problem?.starterCode?.[language] || DEFAULT_STARTER_TEMPLATES[language] || ''
+      );
     } catch (err) {
       setErrorBanner(err.message);
     } finally {
@@ -99,15 +188,15 @@ export default function App() {
 
   const handleLanguageChange = (nextLang) => {
     setLanguage(nextLang);
-    if (problem?.starterCode?.[nextLang]) {
-      setCode(problem.starterCode[nextLang]);
-    }
+    setCode(
+      problem?.starterCode?.[nextLang] || DEFAULT_STARTER_TEMPLATES[nextLang] || ''
+    );
   };
 
   const handleResetCode = () => {
-    if (problem?.starterCode?.[language]) {
-      setCode(problem.starterCode[language]);
-    }
+    setCode(
+      problem?.starterCode?.[language] || DEFAULT_STARTER_TEMPLATES[language] || ''
+    );
   };
 
   const handleSubmitCode = async () => {
@@ -115,7 +204,7 @@ export default function App() {
     setErrorBanner(null);
     setIsSubmitting(true);
     try {
-      const res = await fetch(`${API_BASE}/api/sessions/${sessionId}/submit`, {
+      const res = await fetch(buildApiUrl(`/api/sessions/${sessionId}/submit`, API_BASE), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -136,7 +225,7 @@ export default function App() {
     setErrorBanner(null);
     setIsSubmittingReview(true);
     try {
-      const res = await fetch(`${API_BASE}/api/sessions/${sessionId}/review`, {
+      const res = await fetch(buildApiUrl(`/api/sessions/${sessionId}/review`, API_BASE), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -155,12 +244,20 @@ export default function App() {
 
   const publicTests = (problem?.testCases || []).filter((tc) => tc.isPublic !== false);
 
+  const badgeStyles = {
+    neutral: 'border-outline bg-surface-container-high text-on-surface-variant',
+    primary: 'border-primary/40 bg-primary-container text-on-primary-container',
+    secondary: 'border-secondary/40 bg-secondary-container text-on-secondary-container',
+    warning: 'border-warning/40 bg-warning-container text-on-warning-container',
+    success: 'border-success/40 bg-success-container text-on-success-container'
+  };
+
   return (
     <div className="ambient-mesh flex min-h-screen flex-col gap-gutter-md bg-surface p-gutter-md text-on-surface">
-      {/* 1. Floating Glass Top Command Bar (56px height) */}
+      {/* 1. Floating Glass Top Command Bar */}
       <header className="z-20 flex min-h-[56px] w-full flex-wrap items-center justify-between gap-gutter-md rounded-pane border border-outline bg-surface-container/80 px-gutter-lg py-gutter-sm backdrop-blur-lg">
-        {/* Left: Neural-Node Logo + Session Breadcrumb */}
-        <div className="flex items-center gap-gutter-md">
+        {/* Left: Neural-Node Logo + Navigation + Live Status Badge */}
+        <div className="flex flex-wrap items-center gap-gutter-md">
           <div className="flex items-center gap-gutter-sm">
             <div className="flex h-8 w-8 items-center justify-center rounded bg-gradient-to-br from-primary to-secondary text-on-primary shadow-sm">
               <svg
@@ -185,8 +282,13 @@ export default function App() {
             </span>
           </div>
 
-          <span className="inline-flex items-center gap-gutter-xs rounded-sm border border-outline bg-surface-container-high px-gutter-sm py-gutter-xs font-mono text-[11px] text-on-surface-variant">
-            {sessionId ? `Session #${sessionId.slice(0, 8)}` : 'Ready · SDE Track'}
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-sm border px-gutter-sm py-gutter-xs font-mono text-[11px] font-medium ${
+              badgeStyles[liveBadge.tone]
+            }`}
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />
+            <span>{liveBadge.label}</span>
           </span>
 
           <nav
@@ -219,7 +321,7 @@ export default function App() {
         </div>
 
         {/* Center: Adaptive Difficulty Progression Pill */}
-        <nav aria-label="Adaptive difficulty progression" className="hidden items-center gap-gutter-md md:flex">
+        <nav aria-label="Adaptive difficulty progression" className="hidden items-center gap-gutter-md xl:flex">
           <div className="flex items-center gap-gutter-xs rounded-md border border-outline bg-surface-container-low px-gutter-xs py-gutter-xs">
             {DIFFICULTIES.map((level, idx) => {
               const isCurrent = difficulty === level;
@@ -248,8 +350,21 @@ export default function App() {
           </div>
         </nav>
 
-        {/* Right: Controls, SSE Status & HITL Modal Trigger */}
+        {/* Right: Role / Topic / Difficulty Selectors & Start CTA */}
         <div className="flex flex-wrap items-center gap-gutter-sm">
+          <select
+            aria-label="Target Role"
+            value={role}
+            onChange={(e) => setRole(e.target.value)}
+            className="rounded border border-outline bg-surface-container-low px-gutter-sm py-gutter-xs font-mono text-[11px] text-on-surface focus:border-primary focus:outline-none"
+          >
+            {ROLES.map((r) => (
+              <option key={r.id} value={r.id}>
+                Role: {r.label}
+              </option>
+            ))}
+          </select>
+
           <select
             aria-label="Topic"
             value={topic}
@@ -258,7 +373,7 @@ export default function App() {
           >
             {TOPICS.map((t) => (
               <option key={t} value={t}>
-                {t}
+                Topic: {t}
               </option>
             ))}
           </select>
@@ -271,7 +386,7 @@ export default function App() {
           >
             {DIFFICULTIES.map((d) => (
               <option key={d} value={d}>
-                {d}
+                Level: {d}
               </option>
             ))}
           </select>
@@ -282,7 +397,11 @@ export default function App() {
             disabled={isStarting}
             className="inline-flex items-center gap-gutter-xs rounded bg-primary px-gutter-md py-gutter-xs text-[12px] font-medium text-on-primary transition-colors duration-150 hover:bg-primary-bright disabled:opacity-50"
           >
-            <PlusCircle className="h-3.5 w-3.5" />
+            {isStarting ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <PlusCircle className="h-3.5 w-3.5" />
+            )}
             <span>{isStarting ? 'Starting...' : sessionId ? 'New Session' : 'Start Interview'}</span>
           </button>
 
@@ -292,7 +411,11 @@ export default function App() {
               onClick={() => setIsModalOpen(true)}
               className="inline-flex items-center gap-gutter-xs rounded border border-outline-variant bg-surface-container-high px-gutter-md py-gutter-xs text-[12px] font-medium text-on-surface transition-colors duration-150 hover:bg-surface-container-highest"
             >
-              {scorecard ? <Award className="h-3.5 w-3.5 text-success" /> : <ShieldCheck className="h-3.5 w-3.5 text-warning" />}
+              {scorecard ? (
+                <Award className="h-3.5 w-3.5 text-success" />
+              ) : (
+                <ShieldCheck className="h-3.5 w-3.5 text-warning" />
+              )}
               <span>{scorecard ? 'View Scorecard' : 'Review HITL Gate'}</span>
             </button>
           )}
@@ -300,8 +423,16 @@ export default function App() {
       </header>
 
       {errorBanner && (
-        <div className="rounded-md border border-error/40 bg-error-container/70 px-gutter-lg py-gutter-sm text-center font-mono text-[12px] text-on-error-container">
-          {errorBanner}
+        <div className="flex items-center justify-between gap-gutter-md rounded-md border border-error/40 bg-error-container/70 px-gutter-lg py-gutter-sm font-mono text-[12px] text-on-error-container">
+          <span>{errorBanner}</span>
+          <button
+            type="button"
+            onClick={() => setErrorBanner(null)}
+            aria-label="Dismiss error"
+            className="rounded p-0.5 hover:bg-error/20"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 
@@ -321,12 +452,12 @@ export default function App() {
         <main className="grid flex-1 grid-cols-1 gap-gutter-md lg:grid-cols-12">
           {/* Left Pane (42%): Problem Spec + LangGraph Live Execution Trace */}
           <section className="flex flex-col gap-gutter-md lg:col-span-5">
-            {/* Upper Card: Problem Spec */}
+            {/* Upper Card: Problem Spec or Friendly Onboarding */}
             <article className="flex flex-col gap-gutter-md rounded-pane border border-outline bg-surface-container/80 p-gutter-lg backdrop-blur-lg">
               <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
                 <div className="flex items-center gap-gutter-sm">
                   <h1 className="font-headline text-[18px] font-semibold text-on-surface">
-                    {problem?.title || 'Select a topic & start interview'}
+                    {problem?.title || 'Ready for your Technical Interview'}
                   </h1>
                   {problem?.difficulty && (
                     <span
@@ -355,10 +486,23 @@ export default function App() {
                   {problem.description}
                 </p>
               ) : (
-                <p className="text-[13px] text-on-surface-muted">
-                  Click <strong>Start Interview</strong> in the command bar above to retrieve a DSA
-                  challenge via Hybrid RAG and connect the live LangGraph SSE stream.
-                </p>
+                <div className="space-y-gutter-sm rounded-md border border-outline bg-surface-container-low p-gutter-md">
+                  <div className="flex items-center gap-1.5 text-[13px] font-medium text-on-surface">
+                    <Sparkles className="h-4 w-4 text-primary-bright" />
+                    <span>How MockHire AI works</span>
+                  </div>
+                  <ol className="list-inside list-decimal space-y-1 text-[12px] text-on-surface-variant">
+                    <li>Choose your target role, topic, and difficulty in the top command bar.</li>
+                    <li>
+                      Click <strong>Start Interview</strong> to fetch a problem via Hybrid RAG and
+                      connect live telemetry.
+                    </li>
+                    <li>
+                      Write your solution in Python, C++20, or Java 21 and press{' '}
+                      <code className="font-mono text-on-surface">Ctrl+Enter</code> to evaluate.
+                    </li>
+                  </ol>
+                </div>
               )}
 
               {problem?.constraints?.length > 0 && (
@@ -412,6 +556,7 @@ export default function App() {
               onResetCode={handleResetCode}
               onSubmit={handleSubmitCode}
               isSubmitting={isSubmitting}
+              isEvaluating={isEvaluating}
               sessionStatus={sessionStatus}
               testResults={testResults}
             />

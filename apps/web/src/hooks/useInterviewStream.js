@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { buildApiUrl } from '../config/api.js';
 
 const EVENT_TYPES = [
   'NODE_STARTED',
@@ -73,7 +74,10 @@ export function useInterviewStream({ sessionId, token, apiBase = '' }) {
       if (isUnmounted) return;
       setConnectionStatus('connecting');
 
-      const streamUrl = `${apiBase}/api/sessions/${sessionId}/stream?token=${encodeURIComponent(token)}`;
+      const streamUrl = buildApiUrl(
+        `/api/sessions/${sessionId}/stream?token=${encodeURIComponent(token)}`,
+        apiBase
+      );
       const es = new EventSource(streamUrl);
       sourceRef.current = es;
 

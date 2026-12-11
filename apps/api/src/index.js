@@ -10,16 +10,62 @@ import { createSessionsRouter } from './routes/sessions.js';
 import { createSubmissionsRouter } from './routes/submissions.js';
 import { createStreamRouter } from './routes/stream.js';
 import { createReviewRouter } from './routes/review.js';
+import { ensureDatabaseSchema } from './db/ensureSchema.js';
 
 const { Pool } = pg;
 
-export function createApp({ pool, redis, queue, createSubscriber }) {
+function escapeRegex(str) {
+  return str.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Builds a CORS origin validator supporting comma-separated origins,
+ * wildcard patterns (e.g. *.vercel.app or https://*.vercel.app), and localhost dev.
+ */
+export function createCorsOriginValidator(rawCorsOrigin = process.env.CORS_ORIGIN) {
+  const trimmed = (rawCorsOrigin || '').trim();
+  if (!trimmed || trimmed === '*') {
+    return true;
+  }
+
+  const patterns = new Set(
+    trimmed
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+  patterns.add('http://localhost:5173');
+
+  const matchers = Array.from(patterns).map((pattern) => {
+    if (!pattern.includes('*')) {
+      return (origin) => origin === pattern;
+    }
+    const normalized = pattern.startsWith('http') ? pattern : `https://${pattern}`;
+    const escaped = normalized.split('*').map(escapeRegex).join('[^.]+(?:\\.[^.]+)*');
+    const regex = new RegExp(`^${escaped}$`, 'i');
+    return (origin) => regex.test(origin);
+  });
+
+  return (origin, callback) => {
+    // Allow non-browser / server-to-server requests with no Origin header
+    if (!origin) {
+      return callback(null, true);
+    }
+    const allowed = matchers.some((fn) => fn(origin));
+    if (allowed) {
+      return callback(null, true);
+    }
+    return callback(new Error(`Origin ${origin} not allowed by CORS`));
+  };
+}
+
+export function createApp({ pool, redis, queue, createSubscriber, corsOrigin } = {}) {
   const app = express();
 
   app.use(helmet());
   app.use(
     cors({
-      origin: process.env.CORS_ORIGIN || '*',
+      origin: createCorsOriginValidator(corsOrigin),
       credentials: true
     })
   );
@@ -42,7 +88,7 @@ export function createApp({ pool, redis, queue, createSubscriber }) {
 
   app.use((err, _req, res, _next) => {
     console.error('[mockhire-api] Unhandled error:', err);
-    res.status(500).json({ error: 'Internal server error' });
+    res.status(err.status || 500).json({ error: err.status ? err.message : 'Internal server error' });
   });
 
   return app;
@@ -50,8 +96,11 @@ export function createApp({ pool, redis, queue, createSubscriber }) {
 
 async function start() {
   const pool = new Pool({
-    connectionString: process.env.DATABASE_URL
+    connectionString: process.env.DATABASE_URL,
+    ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : undefined
   });
+
+  await ensureDatabaseSchema(pool);
 
   const redisUrl = process.env.REDIS_URL || 'redis://localhost:6379';
   const redis = new Redis(redisUrl);

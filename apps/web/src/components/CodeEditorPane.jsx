@@ -1,6 +1,15 @@
 import React, { useEffect, useCallback } from 'react';
 import Editor from '@monaco-editor/react';
-import { Play, RotateCcw, Terminal, CheckCircle2, XCircle, ChevronDown } from 'lucide-react';
+import {
+  Play,
+  RotateCcw,
+  Terminal,
+  CheckCircle2,
+  XCircle,
+  ChevronDown,
+  Loader2,
+  Sparkles
+} from 'lucide-react';
 
 const LANGUAGE_PILLS = [
   { id: 'python', label: 'Python 3.12' },
@@ -23,6 +32,7 @@ export function CodeEditorPane({
   onResetCode,
   onSubmit,
   isSubmitting,
+  isEvaluating,
   sessionStatus,
   testResults
 }) {
@@ -30,18 +40,20 @@ export function CodeEditorPane({
     (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
-        if (!isSubmitting && sessionStatus === 'ACTIVE' && problem) {
+        if (!isSubmitting && !isEvaluating && sessionStatus === 'ACTIVE' && problem) {
           onSubmit();
         }
       }
     },
-    [isSubmitting, sessionStatus, problem, onSubmit]
+    [isSubmitting, isEvaluating, sessionStatus, problem, onSubmit]
   );
 
   useEffect(() => {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleKeyDown]);
+
+  const busy = isSubmitting || isEvaluating;
 
   return (
     <section className="flex h-full flex-col overflow-hidden rounded-pane border border-outline bg-surface-container/80 backdrop-blur-lg">
@@ -76,9 +88,8 @@ export function CodeEditorPane({
             <button
               type="button"
               onClick={onResetCode}
-              disabled={!problem}
               aria-label="Reset starter code"
-              className="inline-flex items-center gap-gutter-xs rounded border border-outline bg-surface-container-low px-gutter-sm py-gutter-xs text-[12px] font-medium text-on-surface-variant transition-colors duration-150 hover:border-outline-variant hover:text-on-surface disabled:opacity-40"
+              className="inline-flex items-center gap-gutter-xs rounded border border-outline bg-surface-container-low px-gutter-sm py-gutter-xs text-[12px] font-medium text-on-surface-variant transition-colors duration-150 hover:border-outline-variant hover:text-on-surface"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Reset</span>
@@ -88,11 +99,20 @@ export function CodeEditorPane({
           <button
             type="button"
             onClick={onSubmit}
-            disabled={isSubmitting || !problem || sessionStatus !== 'ACTIVE'}
+            disabled={busy || !problem || sessionStatus !== 'ACTIVE'}
             className="inline-flex items-center justify-center gap-gutter-xs rounded border border-on-primary/20 bg-gradient-to-r from-primary to-primary-bright px-gutter-lg py-gutter-xs text-[13px] font-medium text-on-primary shadow-sm transition-opacity duration-150 hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <Play className="h-3.5 w-3.5 fill-current" />
-            <span>{isSubmitting ? 'Evaluating...' : 'Run & Submit'}</span>
+            {busy ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>{isSubmitting ? 'Queueing...' : 'Running Sandbox...'}</span>
+              </>
+            ) : (
+              <>
+                <Play className="h-3.5 w-3.5 fill-current" />
+                <span>Run &amp; Submit</span>
+              </>
+            )}
           </button>
         </div>
       </div>
@@ -118,7 +138,7 @@ export function CodeEditorPane({
         />
       </div>
 
-      {/* Bottom Drawer: Isolated Docker Sandbox Telemetry */}
+      {/* Bottom Drawer: Isolated Sandbox Telemetry & Readable Test Cards */}
       <div className="flex flex-col gap-gutter-md bg-surface-container/90 p-gutter-lg">
         <div className="flex flex-wrap items-center justify-between gap-gutter-md">
           <div className="flex items-center gap-gutter-sm">
@@ -132,9 +152,14 @@ export function CodeEditorPane({
                 {testResults.passedCount === testResults.totalCount ? '✓ ACCEPTED' : '✕ FAILED'} ·{' '}
                 {testResults.passedCount}/{testResults.totalCount} Test Cases Passed
               </span>
+            ) : busy ? (
+              <span className="inline-flex items-center gap-1.5 font-mono text-[12px] text-secondary">
+                <Sparkles className="h-3.5 w-3.5 animate-pulse" />
+                Executing submission in isolated sandbox...
+              </span>
             ) : (
               <span className="font-mono text-[12px] text-on-surface-variant">
-                Isolated Sandbox Console · Ctrl+Enter to submit
+                Isolated Sandbox Console · Press Ctrl+Enter to submit
               </span>
             )}
           </div>
@@ -147,31 +172,33 @@ export function CodeEditorPane({
               256 MB Cap
             </span>
             <span className="rounded-sm border border-outline bg-surface-container-low px-gutter-sm py-gutter-xs font-mono text-[11px] text-on-surface-variant">
-              0.5 vCPU
-            </span>
-            <span className="rounded-sm border border-outline bg-surface-container-low px-gutter-sm py-gutter-xs font-mono text-[11px] text-on-surface-variant">
-              UID 1000 · Net None
+              Isolated Runner
             </span>
           </div>
         </div>
 
-        {/* Expandable Test-Case Rows */}
+        {/* Readable Test-Case Cards */}
         {testResults?.results?.length > 0 && (
-          <div className="flex max-h-40 flex-col gap-gutter-xs overflow-y-auto">
+          <div className="grid max-h-48 grid-cols-1 gap-gutter-sm overflow-y-auto sm:grid-cols-2">
             {testResults.results.map((tc, idx) => (
               <details
                 key={idx}
-                className="group rounded border border-outline bg-surface-container-low"
+                open={!tc.passed}
+                className={`group rounded-md border ${
+                  tc.passed
+                    ? 'border-success/25 bg-surface-container-low'
+                    : 'border-error/40 bg-error-container/20'
+                }`}
               >
                 <summary className="flex cursor-pointer list-none items-center justify-between px-gutter-md py-gutter-sm transition-colors duration-150 hover:bg-surface-container-high/50">
-                  <div className="flex items-center gap-gutter-md">
+                  <div className="flex items-center gap-gutter-sm">
                     {tc.passed ? (
-                      <span className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-success">
+                      <span className="inline-flex items-center gap-1 rounded-sm bg-success-container px-1.5 py-0.5 font-mono text-[10px] font-medium text-on-success-container">
                         <CheckCircle2 className="h-3 w-3" />
                         PASS
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-error">
+                      <span className="inline-flex items-center gap-1 rounded-sm bg-error-container px-1.5 py-0.5 font-mono text-[10px] font-medium text-on-error-container">
                         <XCircle className="h-3 w-3" />
                         {tc.status || 'FAIL'}
                       </span>
@@ -189,13 +216,18 @@ export function CodeEditorPane({
                     <ChevronDown className="h-3.5 w-3.5 text-on-surface-variant transition-transform group-open:rotate-180" />
                   </div>
                 </summary>
-                <div className="border-t border-outline px-gutter-md pb-gutter-sm pt-gutter-xs font-mono text-[11px] text-on-surface-variant">
+                <div className="space-y-1 border-t border-outline px-gutter-md pb-gutter-sm pt-gutter-xs font-mono text-[11px]">
                   {tc.error ? (
-                    <span className="text-error">Error: {tc.error}</span>
+                    <div className="text-on-error-container">Runtime Error: {tc.error}</div>
                   ) : (
-                    <span>
-                      Expected: {JSON.stringify(tc.expected)} | Actual: {JSON.stringify(tc.actual)}
-                    </span>
+                    <>
+                      <div className="text-success">
+                        Expected: {JSON.stringify(tc.diff?.expected ?? tc.expected)}
+                      </div>
+                      <div className={tc.passed ? 'text-on-surface-variant' : 'text-error'}>
+                        Actual: {JSON.stringify(tc.diff?.actual ?? tc.actual)}
+                      </div>
+                    </>
                   )}
                 </div>
               </details>

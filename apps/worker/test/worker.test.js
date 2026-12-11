@@ -92,6 +92,28 @@ describe('DockerSandboxRunner', () => {
     expect(killMock).toHaveBeenCalledWith({ signal: 'SIGKILL' });
     expect(removeMock).toHaveBeenCalledWith({ force: true });
   });
+
+  it('falls back to isolated process runner when Docker is unavailable', async () => {
+    const runner = new DockerSandboxRunner({ forceLocalFallback: true, timeoutMs: 3000 });
+    const res = await runner.runSubmission({
+      language: 'python',
+      sourceCode: 'def solve(nums, target):\n    return [0, 1] if target == 9 else [1, 2]',
+      testCases: [
+        { input: { nums: [2, 7, 11, 15], target: 9 }, expected: [0, 1], isPublic: true },
+        { input: { nums: [3, 2, 4], target: 6 }, expected: [0, 2], isPublic: true }
+      ]
+    });
+
+    expect(res.sandboxMode).toBe('process');
+    expect(res.totalCount).toBe(2);
+    // If python/python3 is installed on the host, test execution assertions verify exact diffs
+    if (res.exitCode === 0) {
+      expect(res.passedCount).toBe(1);
+      expect(res.results[0].status).toBe('PASSED');
+      expect(res.results[1].status).toBe('WRONG_ANSWER');
+      expect(res.results[1].diff).toEqual({ expected: [0, 2], actual: [1, 2] });
+    }
+  });
 });
 
 describe('HybridRetriever', () => {

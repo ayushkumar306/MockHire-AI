@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import request from 'supertest';
-import { createApp } from '../src/index.js';
+import { createApp, createCorsOriginValidator } from '../src/index.js';
 import { signSessionToken } from '../src/middleware/auth.js';
 
 function createMockRedis(currentCount = 0) {
@@ -195,5 +195,21 @@ describe('MockHire API Gateway', () => {
       expect.objectContaining({ type: 'RESUME_HITL', approved: true, overrideScore: 92 }),
       expect.any(Object)
     );
+  });
+
+  it('validates comma-separated and *.vercel.app wildcard CORS origins', () => {
+    const validator = createCorsOriginValidator('https://*.vercel.app, https://mockhire.dev');
+
+    const check = (origin) =>
+      new Promise((resolve) => {
+        validator(origin, (err, allowed) => resolve({ err, allowed }));
+      });
+
+    return Promise.all([
+      check('https://mockhire-preview-123.vercel.app').then((r) => expect(r.allowed).toBe(true)),
+      check('https://mockhire.dev').then((r) => expect(r.allowed).toBe(true)),
+      check('http://localhost:5173').then((r) => expect(r.allowed).toBe(true)),
+      check('https://evil.example.com').then((r) => expect(r.err).toBeInstanceOf(Error))
+    ]);
   });
 });

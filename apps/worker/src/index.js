@@ -93,7 +93,8 @@ export function createWorkerRuntime({ pool, redisPub, connection, sandboxRunner,
 
 async function start() {
   const pool = new Pool({
-    connectionString: process.env.DATABASE_URL
+    connectionString: process.env.DATABASE_URL,
+    ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : undefined
   });
 
   const redisUrl = process.env.REDIS_URL || 'redis://localhost:6379';

@@ -5,6 +5,8 @@ import '@testing-library/jest-dom/vitest';
 import { AgentTraceTimeline } from '../src/components/AgentTraceTimeline.jsx';
 import { ScorecardModal } from '../src/components/ScorecardModal.jsx';
 import { AnalyticsArchiveView } from '../src/components/AnalyticsArchiveView.jsx';
+import { CodeEditorPane } from '../src/components/CodeEditorPane.jsx';
+import { buildApiUrl, getApiBaseUrl } from '../src/config/api.js';
 
 describe('MockHire Web Components', () => {
   it('renders AgentTraceTimeline with node status and adaptive follow-up', () => {
@@ -87,5 +89,52 @@ describe('MockHire Web Components', () => {
     expect(onSelectSession).toHaveBeenCalledWith(
       expect.objectContaining({ problemTitle: 'Number of Islands' })
     );
+  });
+
+  it('normalizes VITE_API_URL trailing slashes and builds REST/SSE paths cleanly', () => {
+    expect(getApiBaseUrl('https://mockhire-api.onrender.com///')).toBe(
+      'https://mockhire-api.onrender.com'
+    );
+    expect(buildApiUrl('/api/sessions/123/stream', 'https://mockhire-api.onrender.com/')).toBe(
+      'https://mockhire-api.onrender.com/api/sessions/123/stream'
+    );
+    expect(buildApiUrl('/api/sessions', '')).toBe('/api/sessions');
+  });
+
+  it('renders readable test-case diff cards in CodeEditorPane', () => {
+    render(
+      <CodeEditorPane
+        problem={{ title: 'Two Sum' }}
+        language="python"
+        onLanguageChange={vi.fn()}
+        code="def solve(): pass"
+        onCodeChange={vi.fn()}
+        onSubmit={vi.fn()}
+        isSubmitting={false}
+        isEvaluating={false}
+        sessionStatus="ACTIVE"
+        testResults={{
+          passedCount: 1,
+          totalCount: 2,
+          executionTimeMs: 35,
+          results: [
+            { index: 0, passed: true, status: 'PASSED', expected: [0, 1], actual: [0, 1], durationMs: 2 },
+            {
+              index: 1,
+              passed: false,
+              status: 'WRONG_ANSWER',
+              expected: [1, 2],
+              actual: [0, 2],
+              diff: { expected: [1, 2], actual: [0, 2] },
+              durationMs: 3
+            }
+          ]
+        }}
+      />
+    );
+
+    expect(screen.getByText(/1\/2 Test Cases Passed/)).toBeInTheDocument();
+    expect(screen.getByText('WRONG_ANSWER')).toBeInTheDocument();
+    expect(screen.getByText(/Actual: \[0,2\]/)).toBeInTheDocument();
   });
 });

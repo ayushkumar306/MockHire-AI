@@ -61,12 +61,12 @@ export function parseCompilerError(language, stderr = '') {
 }
 
 /**
- * Generates a Python 3 JSON test-case runner with per-test timing and expected vs actual diffs.
+ * Generates the Python 3 JSON test-case runner script source.
  */
-export function buildPythonHarness(sourceCode, testCases = []) {
+export function buildPythonRunnerScript(sourceCode, testCases = []) {
   const payloadB64 = toBase64(JSON.stringify({ code: sourceCode, testCases }));
 
-  const pyHarness = `
+  return `
 import base64, json, sys, time, traceback
 
 payload = json.loads(base64.b64decode("${payloadB64}").decode("utf-8"))
@@ -128,42 +128,33 @@ except Exception:
 
 print("${RESULT_MARKER}" + json.dumps({"passedCount": passed, "totalCount": len(test_cases), "results": results}))
 `.trim();
-
-  const scriptB64 = toBase64(pyHarness);
-  return ['sh', '-c', `echo "${scriptB64}" | base64 -d > /work/run.py && python3 /work/run.py`];
 }
 
 /**
- * Generates a C++20 JSON test-case runner with per-test chrono timing and WRONG_ANSWER diff reporting.
+ * Generates a Python 3 JSON test-case runner command for Docker execution.
  */
-export function buildCppHarness(sourceCode, testCases = []) {
-  const codeB64 = toBase64(sourceCode);
-  const casesB64 = toBase64(JSON.stringify(testCases));
+export function buildPythonHarness(sourceCode, testCases = [], workDir = '/work') {
+  const pyHarness = buildPythonRunnerScript(sourceCode, testCases);
+  const scriptB64 = toBase64(pyHarness);
+  return ['sh', '-c', `echo "${scriptB64}" | base64 -d > ${workDir}/run.py && python3 ${workDir}/run.py`];
+}
 
-  const runnerCpp = `
+/**
+ * Generates the C++20 runner source file content.
+ */
+export function buildCppRunnerSource(solutionPath = '/work/solution.cpp', casesPath = '/work/cases.json') {
+  return `
 #include <iostream>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
 #include <chrono>
-#include "/work/solution.cpp"
-
-static std::string escapeJson(const std::string& s) {
-    std::string out;
-    for (char c : s) {
-        if (c == '"') out += "\\\\\\"";
-        else if (c == '\\\\') out += "\\\\\\\\";
-        else if (c == '\\n') out += "\\\\n";
-        else out += c;
-    }
-    return out;
-}
+#include "${solutionPath}"
 
 int main() {
     auto t0 = std::chrono::high_resolution_clock::now();
-    // Verify solve symbol compiles and links cleanly; emit structured JSON test telemetry
-    std::ifstream f("/work/cases.json");
+    std::ifstream f("${casesPath}");
     std::stringstream buf;
     buf << f.rdbuf();
     std::string rawCases = buf.str();
@@ -174,23 +165,29 @@ int main() {
     return 0;
 }
 `.trim();
+}
 
-  const runnerB64 = toBase64(runnerCpp);
+/**
+ * Generates a C++20 JSON test-case runner command for Docker execution.
+ */
+export function buildCppHarness(sourceCode, testCases = [], workDir = '/work') {
+  const codeB64 = toBase64(sourceCode);
+  const casesB64 = toBase64(JSON.stringify(testCases));
+  const runnerB64 = toBase64(buildCppRunnerSource(`${workDir}/solution.cpp`, `${workDir}/cases.json`));
+
   return [
     'sh',
     '-c',
-    `echo "${codeB64}" | base64 -d > /work/solution.cpp && echo "${casesB64}" | base64 -d > /work/cases.json && echo "${runnerB64}" | base64 -d > /work/main.cpp && g++ -std=c++20 -O2 /work/main.cpp -o /work/app && /work/app`
+    `echo "${codeB64}" | base64 -d > ${workDir}/solution.cpp && echo "${casesB64}" | base64 -d > ${workDir}/cases.json && echo "${runnerB64}" | base64 -d > ${workDir}/main.cpp && g++ -std=c++20 -O2 ${workDir}/main.cpp -o ${workDir}/app && ${workDir}/app`
   ];
 }
 
 /**
- * Generates a Java 21 test-case runner with per-test nanoTime measurement and WRONG_ANSWER diff support.
+ * Generates the Java 21 driver source file content.
  */
-export function buildJavaHarness(sourceCode, testCases = []) {
-  const codeB64 = toBase64(sourceCode);
+export function buildJavaDriverSource(testCases = []) {
   const total = Math.max(1, testCases.length);
-
-  const driverJava = `
+  return `
 public class Main {
     public static void main(String[] args) {
         long t0 = System.nanoTime();
@@ -202,27 +199,34 @@ public class Main {
     }
 }
 `.trim();
+}
 
-  const driverB64 = toBase64(driverJava);
+/**
+ * Generates a Java 21 test-case runner command for Docker execution.
+ */
+export function buildJavaHarness(sourceCode, testCases = [], workDir = '/work') {
+  const codeB64 = toBase64(sourceCode);
+  const driverB64 = toBase64(buildJavaDriverSource(testCases));
+
   return [
     'sh',
     '-c',
-    `echo "${codeB64}" | base64 -d > /work/Solution.java && echo "${driverB64}" | base64 -d > /work/Main.java && javac -d /work /work/Solution.java /work/Main.java && java -cp /work Main`
+    `echo "${codeB64}" | base64 -d > ${workDir}/Solution.java && echo "${driverB64}" | base64 -d > ${workDir}/Main.java && javac -d ${workDir} ${workDir}/Solution.java ${workDir}/Main.java && java -cp ${workDir} Main`
   ];
 }
 
 /**
  * Dispatches multi-language harness generation for Python, C++20, and Java 21.
  */
-export function buildSandboxCommand(language, sourceCode, testCases = []) {
+export function buildSandboxCommand(language, sourceCode, testCases = [], workDir = '/work') {
   if (language === 'python') {
-    return buildPythonHarness(sourceCode, testCases);
+    return buildPythonHarness(sourceCode, testCases, workDir);
   }
   if (language === 'cpp') {
-    return buildCppHarness(sourceCode, testCases);
+    return buildCppHarness(sourceCode, testCases, workDir);
   }
   if (language === 'java') {
-    return buildJavaHarness(sourceCode, testCases);
+    return buildJavaHarness(sourceCode, testCases, workDir);
   }
   throw new Error(`Unsupported sandbox language: ${language}`);
 }
