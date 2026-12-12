@@ -47,13 +47,35 @@ export function useInterviewStream({ sessionId, token, apiBase = getApiBaseUrl()
       if (type === 'NODE_STARTED' && data.node) {
         setNodeStates((prev) => ({
           ...prev,
-          [data.node]: { status: 'running', message: data.message, updatedAt: data.timestamp }
+          [data.node]: {
+            status: 'running',
+            message: data.message,
+            startedAt: Date.now(),
+            updatedAt: data.timestamp
+          }
         }));
       } else if (type === 'NODE_COMPLETED' && data.node) {
-        setNodeStates((prev) => ({
-          ...prev,
-          [data.node]: { ...prev[data.node], status: 'completed', data, updatedAt: data.timestamp }
-        }));
+        setNodeStates((prev) => {
+          const prevNode = prev[data.node] || {};
+          const completedAt = Date.now();
+          const durationMs =
+            typeof data.executionTimeMs === 'number' && data.node === 'runSandbox'
+              ? data.executionTimeMs
+              : prevNode.startedAt
+                ? Math.max(1, completedAt - prevNode.startedAt)
+                : null;
+          return {
+            ...prev,
+            [data.node]: {
+              ...prevNode,
+              status: 'completed',
+              data,
+              completedAt,
+              durationMs,
+              updatedAt: data.timestamp
+            }
+          };
+        });
       } else if (type === 'TEST_CASE_RESULT') {
         setTestResults(data);
       } else if (type === 'FOLLOW_UP_QUESTION') {

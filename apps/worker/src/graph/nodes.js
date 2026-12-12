@@ -112,7 +112,13 @@ export function createInterviewNodes({ pool, sandboxRunner, retriever, llm = nul
         node: 'retrieveQuestion',
         chunkCount: retrieved.chunks.length,
         usedVectorSearch: retrieved.usedVectorSearch,
-        usedWebFallback: retrieved.usedWebFallback
+        usedWebFallback: retrieved.usedWebFallback,
+        chunks: retrieved.chunks.map((c) => ({
+          title: c.title || c.problem_slug || 'Context Chunk',
+          chunkType: c.chunk_type,
+          rrfScore: Number(c.rrf_score || 0),
+          snippet: (c.content || '').slice(0, 140)
+        }))
       });
 
       return {
@@ -161,7 +167,10 @@ export function createInterviewNodes({ pool, sandboxRunner, retriever, llm = nul
         totalCount: executionResult.totalCount,
         executionTimeMs: executionResult.executionTimeMs,
         timedOut: executionResult.timedOut,
+        stdout: executionResult.stdout,
         stderr: executionResult.stderr,
+        compilerError: executionResult.compilerError || null,
+        sandboxMode: executionResult.sandboxMode || 'docker',
         results: executionResult.results.filter((r) => r.isPublic !== false)
       });
 

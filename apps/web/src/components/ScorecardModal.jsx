@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Award, CheckCircle2, ChevronDown, ShieldCheck, X } from 'lucide-react';
+import { Award, CheckCircle2, ChevronDown, Cpu, Gauge, ShieldCheck, X } from 'lucide-react';
 
 function RubricBar({ label, score, barColor = 'bg-success' }) {
   const clamped = Math.min(100, Math.max(0, Number(score || 0)));
@@ -28,8 +28,8 @@ function RadialScoreGauge({ score }) {
 
   return (
     <div className="flex flex-col items-center justify-center gap-gutter-sm">
-      <div className="relative flex h-32 w-32 items-center justify-center">
-        <svg className="h-32 w-32 -rotate-90" viewBox="0 0 100 100" aria-hidden="true">
+      <div className="relative flex h-28 w-28 items-center justify-center">
+        <svg className="h-28 w-28 -rotate-90" viewBox="0 0 100 100" aria-hidden="true">
           <circle cx="50" cy="50" r="42" stroke="#1E293B" strokeWidth="8" fill="none" />
           <circle
             cx="50"
@@ -53,6 +53,125 @@ function RadialScoreGauge({ score }) {
       <span className="rounded-sm border border-success/40 bg-success-container px-gutter-sm py-gutter-xs font-mono text-[11px] font-medium text-on-success-container">
         {verdict}
       </span>
+    </div>
+  );
+}
+
+function SkillRadarChart({ scorecard }) {
+  const cx = 120;
+  const cy = 105;
+  const maxR = 66;
+
+  const axes = [
+    { label: 'Correctness', value: scorecard?.dimensions?.correctness ?? 0 },
+    { label: 'Optimality', value: scorecard?.dimensions?.optimality ?? 0 },
+    { label: 'Quality', value: scorecard?.dimensions?.codeQuality ?? 0 },
+    { label: 'Edge Cases', value: scorecard?.dimensions?.edgeCaseHandling ?? 0 },
+    {
+      label: 'System Scale',
+      value: scorecard?.dimensions?.problemSolving ?? scorecard?.overallScore ?? 0
+    }
+  ];
+
+  const getPoint = (index, ratio) => {
+    const angle = -Math.PI / 2 + (index * 2 * Math.PI) / axes.length;
+    return {
+      x: Number((cx + Math.cos(angle) * maxR * ratio).toFixed(1)),
+      y: Number((cy + Math.sin(angle) * maxR * ratio).toFixed(1))
+    };
+  };
+
+  const dataPoints = axes.map((a, idx) => getPoint(idx, Math.min(1, Math.max(0.08, a.value / 100))));
+  const polygonStr = dataPoints.map((p) => `${p.x},${p.y}`).join(' ');
+
+  return (
+    <div className="flex flex-col items-center justify-center rounded-md border border-outline bg-surface-container-low p-gutter-sm">
+      <div className="mb-1 font-mono text-[10px] uppercase tracking-wider text-on-surface-variant">
+        5-Axis Skill Radar
+      </div>
+      <svg
+        viewBox="0 0 240 210"
+        className="h-44 w-full max-w-[230px]"
+        role="img"
+        aria-label="5-axis engineering skill radar chart"
+      >
+        {/* Concentric Grid Pentagons */}
+        {[0.33, 0.66, 1].map((scale) => {
+          const ringPts = axes
+            .map((_, idx) => {
+              const p = getPoint(idx, scale);
+              return `${p.x},${p.y}`;
+            })
+            .join(' ');
+          return (
+            <polygon
+              key={scale}
+              points={ringPts}
+              fill="none"
+              stroke="#1E293B"
+              strokeWidth="1"
+              strokeDasharray={scale < 1 ? '2 2' : undefined}
+            />
+          );
+        })}
+
+        {/* Axis Spokes */}
+        {axes.map((_, idx) => {
+          const outer = getPoint(idx, 1);
+          return (
+            <line
+              key={idx}
+              x1={cx}
+              y1={cy}
+              x2={outer.x}
+              y2={outer.y}
+              stroke="#1E293B"
+              strokeWidth="1"
+            />
+          );
+        })}
+
+        {/* Data Polygon */}
+        <polygon
+          points={polygonStr}
+          fill="rgba(99, 102, 241, 0.28)"
+          stroke="#6366F1"
+          strokeWidth="2"
+          strokeLinejoin="round"
+        />
+
+        {/* Vertex Dots */}
+        {dataPoints.map((pt, idx) => (
+          <circle
+            key={idx}
+            cx={pt.x}
+            cy={pt.y}
+            r="3.5"
+            fill="#10B981"
+            stroke="#070A12"
+            strokeWidth="1.5"
+          />
+        ))}
+
+        {/* Axis Labels */}
+        {axes.map((axis, idx) => {
+          const lblPos = getPoint(idx, 1.28);
+          return (
+            <text
+              key={axis.label}
+              x={lblPos.x}
+              y={lblPos.y}
+              textAnchor="middle"
+              dominantBaseline="middle"
+              fill="#94A3B8"
+              fontSize="9.5"
+              fontFamily="JetBrains Mono, monospace"
+            >
+              {axis.label}
+            </text>
+          );
+        })}
+      </svg>
     </div>
   );
 }
@@ -94,13 +213,13 @@ export function ScorecardModal({
     : 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-surface/75 p-gutter-xl backdrop-blur-md">
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-surface/75 p-gutter-lg backdrop-blur-md">
       <div
         role="dialog"
         aria-modal="true"
-        className="w-full max-w-2xl rounded-pane border border-outline-variant bg-surface-container/90 p-gutter-xl text-on-surface shadow-2xl backdrop-blur-lg"
+        className="my-auto w-full max-w-3xl rounded-pane border border-outline-variant bg-surface-container/90 p-gutter-xl text-on-surface shadow-2xl backdrop-blur-xl"
       >
-        <header className="mb-gutter-lg flex items-start justify-between gap-gutter-md border-b border-outline pb-gutter-lg">
+        <header className="mb-gutter-lg flex items-start justify-between gap-gutter-md border-b border-outline pb-gutter-md">
           <div className="flex flex-col gap-gutter-xs">
             <div className="flex flex-wrap items-center gap-gutter-sm">
               {scorecard ? (
@@ -109,9 +228,7 @@ export function ScorecardModal({
                 <ShieldCheck className="h-5 w-5 text-warning" />
               )}
               <h2 className="font-headline text-[18px] font-semibold text-on-surface">
-                {scorecard
-                  ? 'Final Interview Scorecard'
-                  : 'Final Interview Scorecard · HITL Gate'}
+                {scorecard ? 'Final Placement Scorecard' : 'Final Interview Scorecard · HITL Gate'}
               </h2>
               {!scorecard && (
                 <span className="inline-flex items-center rounded-sm border border-warning/40 bg-warning-container px-gutter-sm py-gutter-xs font-mono text-[11px] font-medium text-on-warning-container">
@@ -121,7 +238,7 @@ export function ScorecardModal({
             </div>
             <p className="font-mono text-[11px] text-on-surface-variant">
               {scorecard
-                ? `Detected: ${scorecard.detectedComplexity} · Optimal: ${scorecard.optimalComplexity} · Tests: ${scorecard.passedCount}/${scorecard.totalCount} (${scorecard.executionTimeMs}ms)`
+                ? `Verified Placement Evaluation · ${scorecard.passedCount}/${scorecard.totalCount} Tests Passed (${scorecard.executionTimeMs}ms)`
                 : 'LangGraph execution paused at hitlGate · Mentor calibration required'}
             </p>
           </div>
@@ -222,14 +339,35 @@ export function ScorecardModal({
           </form>
         )}
 
-        {/* Final Scorecard View */}
+        {/* Final Placement Scorecard View */}
         {scorecard && (
           <div className="space-y-gutter-lg">
-            <div className="grid grid-cols-1 items-center gap-gutter-lg rounded-md border border-outline bg-surface-container-low p-gutter-lg sm:grid-cols-12">
-              <div className="sm:col-span-4">
+            {/* Big-O Complexity & Runtime Pills */}
+            <div className="flex flex-wrap items-center gap-gutter-sm">
+              <span className="inline-flex items-center gap-1.5 rounded border border-primary/30 bg-primary-container/60 px-gutter-sm py-1 font-mono text-[11px] text-on-primary-container">
+                <Cpu className="h-3.5 w-3.5" />
+                Detected Time: {scorecard.detectedComplexity || 'O(N)'}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded border border-success/30 bg-success-container/60 px-gutter-sm py-1 font-mono text-[11px] text-on-success-container">
+                <Gauge className="h-3.5 w-3.5" />
+                Optimal Target: {scorecard.optimalComplexity || 'O(N)'}
+              </span>
+              <span className="rounded border border-outline bg-surface-container-low px-gutter-sm py-1 font-mono text-[11px] text-on-surface-variant">
+                Space Target: {scorecard.optimalSpace || 'O(N)'}
+              </span>
+            </div>
+
+            {/* Score Gauge + 5-Axis Radar + Breakdown Bars */}
+            <div className="grid grid-cols-1 items-center gap-gutter-md rounded-md border border-outline bg-surface-container-low p-gutter-md md:grid-cols-12">
+              <div className="md:col-span-3">
                 <RadialScoreGauge score={scorecard.overallScore} />
               </div>
-              <div className="flex flex-col gap-gutter-md sm:col-span-8">
+
+              <div className="md:col-span-4">
+                <SkillRadarChart scorecard={scorecard} />
+              </div>
+
+              <div className="flex flex-col gap-gutter-sm md:col-span-5">
                 <RubricBar
                   label="Correctness"
                   score={scorecard.dimensions?.correctness ?? 0}
@@ -253,14 +391,24 @@ export function ScorecardModal({
               </div>
             </div>
 
-            <div className="rounded-md border border-outline bg-surface-container-low p-gutter-md text-[13px] text-on-surface-variant">
-              <div className="font-medium text-on-surface">AI &amp; Mentor Feedback</div>
-              <p className="mt-1">{scorecard.feedback}</p>
-              {scorecard.reviewerApproval?.reviewerNotes && (
-                <p className="mt-2 font-mono text-[12px] text-primary-bright">
-                  Mentor Note: {scorecard.reviewerApproval.reviewerNotes}
+            {/* Actionable Mentor & AI Feedback */}
+            <div className="grid gap-gutter-md sm:grid-cols-2">
+              <div className="rounded-md border border-outline bg-surface-container-low p-gutter-md text-[13px] text-on-surface-variant">
+                <div className="font-mono text-[11px] uppercase tracking-wider text-on-surface">
+                  Evaluator Analysis
+                </div>
+                <p className="mt-1.5 leading-relaxed">{scorecard.feedback}</p>
+              </div>
+
+              <div className="rounded-md border border-primary/30 bg-primary-container/25 p-gutter-md text-[13px] text-on-surface-variant">
+                <div className="font-mono text-[11px] uppercase tracking-wider text-on-primary-container">
+                  Actionable Mentor Feedback
+                </div>
+                <p className="mt-1.5 leading-relaxed text-on-surface">
+                  {scorecard.reviewerApproval?.reviewerNotes ||
+                    'Approved. Focus on articulating space-time trade-offs under streaming scale.'}
                 </p>
-              )}
+              </div>
             </div>
           </div>
         )}

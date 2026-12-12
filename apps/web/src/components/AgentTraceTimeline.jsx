@@ -1,5 +1,15 @@
-import React from 'react';
-import { Activity, CheckCircle2, Cpu, MessageSquareWarning, ShieldAlert, Terminal } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Activity,
+  CheckCircle2,
+  ChevronDown,
+  Cpu,
+  Database,
+  Loader2,
+  MessageSquareWarning,
+  ShieldAlert,
+  Terminal
+} from 'lucide-react';
 
 const GRAPH_STEPS = [
   { id: 'retrieveQuestion', label: 'Hybrid RAG Retrieval (pgvector + RRF)' },
@@ -11,20 +21,26 @@ const GRAPH_STEPS = [
   { id: 'generateScorecard', label: 'Final Placement Scorecard' }
 ];
 
-function StatusBadge({ status }) {
+function formatDuration(ms) {
+  if (ms === null || ms === undefined) return null;
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+function StatusBadge({ status, durationLabel }) {
   if (status === 'running') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-sm bg-secondary-container px-gutter-sm py-0.5 font-mono text-[11px] font-medium text-on-secondary-container">
-        <Activity className="h-3 w-3 animate-pulse" />
-        RUNNING
+      <span className="inline-flex items-center gap-1 rounded-sm bg-secondary-container px-gutter-sm py-0.5 font-mono text-[11px] font-medium tabular-nums text-on-secondary-container">
+        <Loader2 className="h-3 w-3 animate-spin" />
+        <span>RUNNING{durationLabel ? ` · ${durationLabel}` : ''}</span>
       </span>
     );
   }
   if (status === 'completed') {
     return (
-      <span className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-success">
+      <span className="inline-flex items-center gap-1 font-mono text-[11px] font-medium tabular-nums text-success">
         <CheckCircle2 className="h-3 w-3" />
-        Completed
+        <span>Completed{durationLabel ? ` (${durationLabel})` : ''}</span>
       </span>
     );
   }
@@ -44,10 +60,19 @@ export function AgentTraceTimeline({
   nodeStates,
   testResults,
   followUp,
-  events
+  events = []
 }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const hasRunningNode = Object.values(nodeStates || {}).some((s) => s?.status === 'running');
+
+  useEffect(() => {
+    if (!hasRunningNode) return undefined;
+    const timer = setInterval(() => setNowMs(Date.now()), 200);
+    return () => clearInterval(timer);
+  }, [hasRunningNode]);
+
   return (
-    <article className="flex h-full flex-col gap-gutter-md rounded-pane border border-outline bg-surface-container/80 p-gutter-lg backdrop-blur-lg overflow-y-auto">
+    <article className="flex h-full flex-col gap-gutter-md overflow-y-auto rounded-pane border border-outline/80 bg-surface-container/75 p-gutter-lg shadow-[0_8px_30px_rgba(0,0,0,0.3)] backdrop-blur-xl">
       {/* Header */}
       <div className="flex items-center justify-between gap-gutter-sm border-b border-outline pb-gutter-md">
         <div className="flex items-center gap-gutter-sm">
@@ -67,7 +92,7 @@ export function AgentTraceTimeline({
         >
           <span
             className={`h-1.5 w-1.5 rounded-full ${
-              connectionStatus === 'connected' ? 'bg-success animate-pulse' : 'bg-warning'
+              connectionStatus === 'connected' ? 'animate-pulse bg-success' : 'bg-warning'
             }`}
           />
           SSE: {connectionStatus}
@@ -108,25 +133,42 @@ export function AgentTraceTimeline({
       <ol className="relative ml-gutter-sm flex flex-col gap-gutter-md border-l border-primary/40 pl-gutter-lg">
         {GRAPH_STEPS.map((step, index) => {
           const state = nodeStates[step.id] || { status: 'pending' };
-          const dotColor =
-            state.status === 'completed'
-              ? 'bg-success'
-              : state.status === 'running'
-                ? 'bg-secondary animate-pulse'
-                : state.status === 'awaiting_review'
-                  ? 'bg-warning animate-pulse'
-                  : 'bg-outline-variant';
+          const liveMs =
+            state.status === 'running' && state.startedAt
+              ? Math.max(0, nowMs - state.startedAt)
+              : state.durationMs;
+          const durationLabel = formatDuration(liveMs);
+
+          const ragChunks = step.id === 'retrieveQuestion' ? state.data?.chunks || [] : [];
+          const hasProbeDetails =
+            step.id === 'followUpProbe' && (state.data?.prompt || followUp?.prompt);
 
           return (
             <li key={step.id} className="relative">
+              {/* Animated Step Marker */}
+              {state.status === 'running' && (
+                <span
+                  className="absolute -left-[23px] top-1.5 h-3.5 w-3.5 animate-ping rounded-full bg-secondary/50"
+                  aria-hidden="true"
+                />
+              )}
               <span
-                className={`absolute -left-[21px] top-2 h-2.5 w-2.5 rounded-full ring-4 ring-surface-container ${dotColor}`}
+                className={`absolute -left-[21px] top-2 h-2.5 w-2.5 rounded-full ring-4 ring-surface-container ${
+                  state.status === 'completed'
+                    ? 'bg-success'
+                    : state.status === 'running'
+                      ? 'bg-secondary'
+                      : state.status === 'awaiting_review'
+                        ? 'animate-pulse bg-warning'
+                        : 'bg-outline-variant'
+                }`}
                 aria-hidden="true"
               />
+
               <div
-                className={`rounded-md border px-gutter-md py-gutter-sm transition-colors duration-150 ${
+                className={`rounded-md border px-gutter-md py-gutter-sm transition-all duration-150 ${
                   state.status === 'running'
-                    ? 'border-secondary/50 bg-surface-container-high'
+                    ? 'probe-glow border-secondary/60 bg-surface-container-high'
                     : state.status === 'completed'
                       ? 'border-outline bg-surface-container-low'
                       : state.status === 'awaiting_review'
@@ -135,15 +177,78 @@ export function AgentTraceTimeline({
                 }`}
               >
                 <div className="flex items-center justify-between gap-gutter-sm">
-                  <span className="font-mono text-[12px] font-medium text-on-surface">
-                    {index + 1}. {step.label}
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[12px] font-medium text-on-surface">
+                    {state.status === 'running' && (
+                      <Activity className="h-3 w-3 animate-pulse text-secondary" />
+                    )}
+                    <span>
+                      {index + 1}. {step.label}
+                    </span>
                   </span>
-                  <StatusBadge status={state.status} />
+                  <StatusBadge status={state.status} durationLabel={durationLabel} />
                 </div>
+
                 {state.message && (
                   <p className="mt-1 font-mono text-[11px] text-on-surface-variant">
                     {state.message}
                   </p>
+                )}
+
+                {/* Expandable Hybrid RAG Chunks Details */}
+                {step.id === 'retrieveQuestion' &&
+                  (ragChunks.length > 0 || state.data?.chunkCount !== undefined) && (
+                    <details className="group mt-2 rounded border border-outline/80 bg-surface-container/60">
+                      <summary className="flex cursor-pointer list-none items-center justify-between px-gutter-sm py-1 font-mono text-[11px] text-on-surface-variant hover:text-on-surface">
+                        <span className="inline-flex items-center gap-1">
+                          <Database className="h-3 w-3 text-primary-bright" />
+                          Hybrid RAG Context ({state.data?.chunkCount ?? ragChunks.length} chunks ·{' '}
+                          {state.data?.usedVectorSearch ? 'pgvector+RRF' : 'tsvector RRF'})
+                        </span>
+                        <ChevronDown className="h-3 w-3 transition-transform group-open:rotate-180" />
+                      </summary>
+                      <div className="space-y-1.5 border-t border-outline px-gutter-sm py-1.5 font-mono text-[10px] text-on-surface-variant">
+                        {ragChunks.length > 0 ? (
+                          ragChunks.map((chunk, cIdx) => (
+                            <div
+                              key={cIdx}
+                              className="rounded border border-outline/60 bg-surface-container-low p-1.5"
+                            >
+                              <div className="flex justify-between text-primary-bright">
+                                <span>
+                                  [{chunk.chunkType}] {chunk.title}
+                                </span>
+                                {chunk.rrfScore > 0 && (
+                                  <span>RRF {chunk.rrfScore.toFixed(3)}</span>
+                                )}
+                              </div>
+                              {chunk.snippet && (
+                                <p className="mt-0.5 text-on-surface-muted">{chunk.snippet}</p>
+                              )}
+                            </div>
+                          ))
+                        ) : (
+                          <div>
+                            Retrieved {state.data?.chunkCount ?? 0} benchmark chunks from PostgreSQL.
+                          </div>
+                        )}
+                      </div>
+                    </details>
+                  )}
+
+                {/* Expandable Follow-Up Probe Details */}
+                {hasProbeDetails && (
+                  <details className="group mt-2 rounded border border-secondary/30 bg-secondary-container/20">
+                    <summary className="flex cursor-pointer list-none items-center justify-between px-gutter-sm py-1 font-mono text-[11px] text-on-secondary-container">
+                      <span>
+                        Probe Details · Turn {state.data?.turnCount ?? followUp?.turn ?? 2}
+                      </span>
+                      <ChevronDown className="h-3 w-3 transition-transform group-open:rotate-180" />
+                    </summary>
+                    <div className="border-t border-secondary/20 px-gutter-sm py-1.5 font-mono text-[11px] text-on-surface-variant">
+                      Kind: {followUp?.kind || 'conceptual_probe'} · Topic:{' '}
+                      {followUp?.topic || state.data?.topic || 'algorithms'}
+                    </div>
+                  </details>
                 )}
               </div>
             </li>

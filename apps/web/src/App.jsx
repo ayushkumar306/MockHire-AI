@@ -2,17 +2,19 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   Award,
   ChevronRight,
+  Clock,
   Loader2,
   Lock,
   PlusCircle,
   ShieldCheck,
-  Sparkles,
+  Wifi,
   X
 } from 'lucide-react';
 import { CodeEditorPane } from './components/CodeEditorPane.jsx';
 import { AgentTraceTimeline } from './components/AgentTraceTimeline.jsx';
 import { ScorecardModal } from './components/ScorecardModal.jsx';
 import { AnalyticsArchiveView } from './components/AnalyticsArchiveView.jsx';
+import { ProblemPanel } from './components/ProblemPanel.jsx';
 import { useInterviewStream } from './hooks/useInterviewStream.js';
 import { buildApiUrl, getApiBaseUrl } from './config/api.js';
 
@@ -69,6 +71,12 @@ class Solution {
 
 const OFFLINE_API_MESSAGE = 'Backend API offline — ensure api, postgres, and redis are running';
 
+function formatElapsedTime(totalSeconds) {
+  const mins = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+  const secs = String(totalSeconds % 60).padStart(2, '0');
+  return `${mins}:${secs}`;
+}
+
 async function parseApiResponse(res, fallbackMessage) {
   const text = await res.text();
   if (res.status === 502 || res.status === 504 || !text.trim()) {
@@ -118,6 +126,8 @@ export default function App() {
   const [activeView, setActiveView] = useState('workspace');
   const [archivedScorecard, setArchivedScorecard] = useState(null);
   const [errorBanner, setErrorBanner] = useState(null);
+  const [apiWarmState, setApiWarmState] = useState('warming');
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   const {
     connectionStatus,
@@ -131,8 +141,28 @@ export default function App() {
   } = useInterviewStream({ sessionId, token, apiBase: API_BASE });
 
   useEffect(() => {
-    fetch(`${getApiBaseUrl()}/api/health`).catch(() => {});
+    let active = true;
+    fetch(`${getApiBaseUrl()}/api/health`)
+      .then((res) => {
+        if (active) setApiWarmState(res.ok ? 'warm' : 'cold');
+      })
+      .catch(() => {
+        if (active) setApiWarmState('cold');
+      });
+    return () => {
+      active = false;
+    };
   }, []);
+
+  useEffect(() => {
+    if (!sessionId || sessionStatus === 'COMPLETED') {
+      return undefined;
+    }
+    const timer = setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [sessionId, sessionStatus]);
 
   useEffect(() => {
     if (interruptData) {
@@ -162,6 +192,7 @@ export default function App() {
     setErrorBanner(null);
     setIsStarting(true);
     setActiveView('workspace');
+    setElapsedSeconds(0);
     resetStream();
     try {
       const res = await fetch(buildApiUrl('/api/sessions', API_BASE), {
@@ -175,6 +206,7 @@ export default function App() {
         })
       });
       const data = await parseApiResponse(res, 'Failed to initialize session');
+      setApiWarmState('warm');
 
       setSessionId(data.sessionId);
       setToken(data.token);
@@ -217,6 +249,7 @@ export default function App() {
         body: JSON.stringify({ language, code })
       });
       await parseApiResponse(res, 'Code submission failed');
+      setApiWarmState('warm');
     } catch (err) {
       setErrorBanner(err.message);
     } finally {
@@ -246,8 +279,6 @@ export default function App() {
     }
   };
 
-  const publicTests = (problem?.testCases || []).filter((tc) => tc.isPublic !== false);
-
   const badgeStyles = {
     neutral: 'border-outline bg-surface-container-high text-on-surface-variant',
     primary: 'border-primary/40 bg-primary-container text-on-primary-container',
@@ -259,7 +290,7 @@ export default function App() {
   return (
     <div className="ambient-mesh flex min-h-screen flex-col gap-gutter-md bg-surface p-gutter-md text-on-surface">
       {/* 1. Floating Glass Top Command Bar */}
-      <header className="z-20 flex min-h-[56px] w-full flex-wrap items-center justify-between gap-gutter-md rounded-pane border border-outline bg-surface-container/80 px-gutter-lg py-gutter-sm backdrop-blur-lg">
+      <header className="z-20 flex min-h-[56px] w-full flex-wrap items-center justify-between gap-gutter-md rounded-pane border border-outline/80 bg-surface-container/75 px-gutter-lg py-gutter-sm shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-xl">
         {/* Left: Neural-Node Logo + Navigation + Live Status Badge */}
         <div className="flex flex-wrap items-center gap-gutter-md">
           <div className="flex items-center gap-gutter-sm">
@@ -297,7 +328,7 @@ export default function App() {
 
           <nav
             aria-label="Primary workspace navigation"
-            className="flex items-center gap-gutter-xs rounded-md border border-outline bg-surface-container-low p-0.5"
+            className="flex items-center gap-gutter-xs rounded-md border border-outline bg-surface-container-low/90 p-0.5"
           >
             <button
               type="button"
@@ -325,8 +356,11 @@ export default function App() {
         </div>
 
         {/* Center: Adaptive Difficulty Progression Pill */}
-        <nav aria-label="Adaptive difficulty progression" className="hidden items-center gap-gutter-md xl:flex">
-          <div className="flex items-center gap-gutter-xs rounded-md border border-outline bg-surface-container-low px-gutter-xs py-gutter-xs">
+        <nav
+          aria-label="Adaptive difficulty progression"
+          className="hidden items-center gap-gutter-md xl:flex"
+        >
+          <div className="flex items-center gap-gutter-xs rounded-md border border-outline bg-surface-container-low/90 px-gutter-xs py-gutter-xs">
             {DIFFICULTIES.map((level, idx) => {
               const isCurrent = difficulty === level;
               const isUnlocked = DIFFICULTIES.indexOf(difficulty) > idx;
@@ -354,8 +388,52 @@ export default function App() {
           </div>
         </nav>
 
-        {/* Right: Role / Topic / Difficulty Selectors & Start CTA */}
+        {/* Right: Timer, Connection Status, Role/Topic/Level Selectors & Start CTA */}
         <div className="flex flex-wrap items-center gap-gutter-sm">
+          {/* Elapsed Interview Timer Badge */}
+          <div
+            aria-label="Elapsed interview time"
+            className="inline-flex items-center gap-gutter-xs rounded border border-outline bg-surface-container-low px-gutter-sm py-gutter-xs font-mono text-[11px] tabular-nums text-on-surface"
+          >
+            <Clock className="h-3.5 w-3.5 text-primary-bright" />
+            <span>{formatElapsedTime(elapsedSeconds)}</span>
+          </div>
+
+          {/* API Warm/Cold + SSE Live Connection Indicator */}
+          <div
+            role="status"
+            aria-label="Connection status"
+            className={`inline-flex items-center gap-1.5 rounded-full border px-gutter-sm py-gutter-xs font-mono text-[11px] ${
+              connectionStatus === 'connected' && apiWarmState === 'warm'
+                ? 'border-success/30 bg-success-container/60 text-on-success-container'
+                : apiWarmState === 'warming' || connectionStatus === 'connecting'
+                  ? 'border-warning/30 bg-warning-container/60 text-on-warning-container'
+                  : apiWarmState === 'warm'
+                    ? 'border-primary/30 bg-primary-container/60 text-on-primary-container'
+                    : 'border-outline bg-surface-container-low text-on-surface-variant'
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                connectionStatus === 'connected'
+                  ? 'animate-pulse bg-success'
+                  : apiWarmState === 'warm'
+                    ? 'bg-primary-bright'
+                    : 'animate-pulse bg-warning'
+              }`}
+            />
+            <Wifi className="h-3 w-3" />
+            <span>
+              {apiWarmState === 'warming'
+                ? 'API Warming'
+                : apiWarmState === 'warm'
+                  ? 'API Warm'
+                  : 'API Cold'}
+              {' · '}
+              {connectionStatus === 'connected' ? 'SSE Live' : `SSE ${connectionStatus}`}
+            </span>
+          </div>
+
           <select
             aria-label="Target Role"
             value={role}
@@ -456,88 +534,8 @@ export default function App() {
         <main className="grid flex-1 grid-cols-1 gap-gutter-md lg:grid-cols-12">
           {/* Left Pane (42%): Problem Spec + LangGraph Live Execution Trace */}
           <section className="flex flex-col gap-gutter-md lg:col-span-5">
-            {/* Upper Card: Problem Spec or Friendly Onboarding */}
-            <article className="flex flex-col gap-gutter-md rounded-pane border border-outline bg-surface-container/80 p-gutter-lg backdrop-blur-lg">
-              <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
-                <div className="flex items-center gap-gutter-sm">
-                  <h1 className="font-headline text-[18px] font-semibold text-on-surface">
-                    {problem?.title || 'Ready for your Technical Interview'}
-                  </h1>
-                  {problem?.difficulty && (
-                    <span
-                      className={`rounded-sm border px-gutter-sm py-0.5 font-mono text-[11px] uppercase ${
-                        problem.difficulty === 'easy'
-                          ? 'border-success/30 bg-success-container text-on-success-container'
-                          : problem.difficulty === 'medium'
-                            ? 'border-warning/30 bg-warning-container text-on-warning-container'
-                            : 'border-error/30 bg-error-container text-on-error-container'
-                      }`}
-                    >
-                      {problem.difficulty}
-                    </span>
-                  )}
-                </div>
+            <ProblemPanel problem={problem} />
 
-                {problem?.topic && (
-                  <span className="rounded-sm border border-outline bg-surface-container-high px-gutter-sm py-0.5 font-mono text-[11px] text-on-surface-variant">
-                    {problem.topic}
-                  </span>
-                )}
-              </div>
-
-              {problem?.description ? (
-                <p className="text-[13px] leading-relaxed text-on-surface-variant">
-                  {problem.description}
-                </p>
-              ) : (
-                <div className="space-y-gutter-sm rounded-md border border-outline bg-surface-container-low p-gutter-md">
-                  <div className="flex items-center gap-1.5 text-[13px] font-medium text-on-surface">
-                    <Sparkles className="h-4 w-4 text-primary-bright" />
-                    <span>How MockHire AI works</span>
-                  </div>
-                  <ol className="list-inside list-decimal space-y-1 text-[12px] text-on-surface-variant">
-                    <li>Choose your target role, topic, and difficulty in the top command bar.</li>
-                    <li>
-                      Click <strong>Start Interview</strong> to fetch a problem via Hybrid RAG and
-                      connect live telemetry.
-                    </li>
-                    <li>
-                      Write your solution in Python, C++20, or Java 21 and press{' '}
-                      <code className="font-mono text-on-surface">Ctrl+Enter</code> to evaluate.
-                    </li>
-                  </ol>
-                </div>
-              )}
-
-              {problem?.constraints?.length > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-gutter-sm rounded border border-primary/30 bg-primary-container/60 px-gutter-md py-gutter-sm">
-                  <span className="font-mono text-[11px] text-on-primary-container">
-                    Constraints: {problem.constraints.join(' · ')}
-                  </span>
-                </div>
-              )}
-
-              {publicTests.length > 0 && (
-                <div className="grid grid-cols-1 gap-gutter-sm sm:grid-cols-2">
-                  {publicTests.map((tc, idx) => (
-                    <div
-                      key={idx}
-                      className="rounded-md border border-outline bg-surface-container-low p-gutter-sm font-mono text-[11px]"
-                    >
-                      <div className="text-on-surface-variant">Example {idx + 1}</div>
-                      <div className="mt-1 truncate text-on-surface">
-                        In: {JSON.stringify(tc.input)}
-                      </div>
-                      <div className="truncate text-success">
-                        Out: {JSON.stringify(tc.expected)}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </article>
-
-            {/* Lower Card: LangGraph Live Execution Trace */}
             <div className="flex-1 min-h-[380px]">
               <AgentTraceTimeline
                 connectionStatus={connectionStatus}
@@ -563,6 +561,7 @@ export default function App() {
               isEvaluating={isEvaluating}
               sessionStatus={sessionStatus}
               testResults={testResults}
+              events={events}
             />
           </div>
         </main>

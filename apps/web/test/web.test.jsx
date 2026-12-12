@@ -6,6 +6,7 @@ import { AgentTraceTimeline } from '../src/components/AgentTraceTimeline.jsx';
 import { ScorecardModal } from '../src/components/ScorecardModal.jsx';
 import { AnalyticsArchiveView } from '../src/components/AnalyticsArchiveView.jsx';
 import { CodeEditorPane } from '../src/components/CodeEditorPane.jsx';
+import { ProblemPanel } from '../src/components/ProblemPanel.jsx';
 import { buildApiUrl, getApiBaseUrl } from '../src/config/api.js';
 
 describe('MockHire Web Components', () => {
@@ -28,16 +29,34 @@ describe('MockHire Web Components', () => {
     expect(screen.getByText('2/2 Passed (38ms)')).toBeInTheDocument();
   });
 
-  it('renders conceptual_probe follow-up and followUpProbe node in AgentTraceTimeline', () => {
+  it('renders conceptual_probe follow-up, node durations, and expandable Hybrid RAG chunks', () => {
     render(
       <AgentTraceTimeline
         connectionStatus="connected"
         nodeStates={{
-          followUpProbe: { status: 'completed', message: 'Turn advanced to 2' }
+          retrieveQuestion: {
+            status: 'completed',
+            durationMs: 112,
+            data: {
+              chunkCount: 2,
+              usedVectorSearch: true,
+              chunks: [
+                {
+                  title: 'Two Sum Optimal Hash Map',
+                  chunkType: 'OPTIMAL_APPROACH',
+                  rrfScore: 0.032,
+                  snippet: 'Single pass hash map O(N)'
+                }
+              ]
+            }
+          },
+          followUpProbe: { status: 'completed', durationMs: 420, message: 'Turn advanced to 2' }
         }}
         testResults={null}
         followUp={{
           kind: 'conceptual_probe',
+          turn: 2,
+          topic: 'arrays',
           prompt: 'How would you handle distributed scale across shards?'
         }}
         events={[{ type: 'FOLLOW_UP_QUESTION', node: 'followUpProbe' }]}
@@ -46,6 +65,8 @@ describe('MockHire Web Components', () => {
 
     expect(screen.getByText('Conceptual Follow-Up Probe')).toBeInTheDocument();
     expect(screen.getByText('4. Interactive Follow-Up Probe')).toBeInTheDocument();
+    expect(screen.getByText('Completed (112ms)')).toBeInTheDocument();
+    expect(screen.getByText(/Hybrid RAG Context \(2 chunks/)).toBeInTheDocument();
     expect(screen.getByText('How would you handle distributed scale across shards?')).toBeInTheDocument();
   });
 
@@ -136,5 +157,58 @@ describe('MockHire Web Components', () => {
     expect(screen.getByText(/1\/2 Test Cases Passed/)).toBeInTheDocument();
     expect(screen.getByText('WRONG_ANSWER')).toBeInTheDocument();
     expect(screen.getByText(/Actual: \[0,2\]/)).toBeInTheDocument();
+
+    // Switch to Execution Logs tab
+    fireEvent.click(screen.getByRole('tab', { name: /Execution Logs/i }));
+    expect(screen.getByText(/Telemetry Stream/)).toBeInTheDocument();
+  });
+
+  it('renders ProblemPanel with inline code chips, constraint pills, and Custom Input tab', () => {
+    render(
+      <ProblemPanel
+        problem={{
+          title: 'Two Sum',
+          difficulty: 'easy',
+          topic: 'arrays',
+          description: 'Given `nums` and `target`, return indices.',
+          constraints: ['2 <= nums.length <= 10^4'],
+          testCases: [
+            { input: { nums: [2, 7], target: 9 }, expected: [0, 1], isPublic: true },
+            { input: { nums: [3, 2, 4], target: 6 }, expected: [1, 2], isPublic: true }
+          ]
+        }}
+      />
+    );
+
+    expect(screen.getByText('2 <= nums.length <= 10^4')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /Custom Input/i }));
+    expect(screen.getByLabelText('Custom Input JSON')).toBeInTheDocument();
+  });
+
+  it('renders 5-axis SVG radar chart and Big-O complexity pills in final ScorecardModal', () => {
+    render(
+      <ScorecardModal
+        isOpen={true}
+        onClose={vi.fn()}
+        interruptData={null}
+        scorecard={{
+          overallScore: 92,
+          dimensions: { correctness: 100, optimality: 90, codeQuality: 88, edgeCaseHandling: 90 },
+          detectedComplexity: 'O(N)',
+          optimalComplexity: 'O(N)',
+          passedCount: 4,
+          totalCount: 4,
+          executionTimeMs: 28,
+          feedback: 'Optimal single-pass hash map.',
+          reviewerApproval: { approved: true, reviewerNotes: 'Strong complexity breakdown.' }
+        }}
+        onSubmitReview={vi.fn()}
+        isSubmittingReview={false}
+      />
+    );
+
+    expect(screen.getByRole('img', { name: /5-axis engineering skill radar chart/i })).toBeInTheDocument();
+    expect(screen.getByText('Detected Time: O(N)')).toBeInTheDocument();
+    expect(screen.getByText('Strong complexity breakdown.')).toBeInTheDocument();
   });
 });
