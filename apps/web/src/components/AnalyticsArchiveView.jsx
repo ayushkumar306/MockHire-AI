@@ -782,7 +782,7 @@ export function AnalyticsArchiveView({
                               className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary-container/60 px-2 py-1 font-mono text-[10px] text-on-primary-container hover:bg-primary hover:text-on-primary"
                             >
                               <ExternalLink className="h-3 w-3" />
-                              Resume / View in Workspace
+                              Resume in Workspace
                             </button>
                             {session.scorecard && (
                               <button

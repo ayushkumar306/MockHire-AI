@@ -33,6 +33,85 @@ export function useInterviewStream({ sessionId, token, apiBase = getApiBaseUrl()
     setScorecard(null);
   }, []);
 
+  const hydrateStream = useCallback((session) => {
+    const now = new Date().toISOString();
+    const hasExec = Boolean(session?.executionMetrics || (session?.totalCount ?? 0) > 0);
+    const isCompleted = session?.status === 'COMPLETED' || Boolean(session?.scorecard);
+    const isAwaitingReview = session?.status === 'AWAITING_REVIEW';
+
+    const hydratedNodes = {};
+    const hydratedEvents = [];
+
+    if (hasExec || isCompleted || isAwaitingReview) {
+      ['retrieveQuestion', 'runSandbox', 'evaluateCode', 'followUpProbe', 'adaptDifficulty'].forEach(
+        (nodeId) => {
+          hydratedNodes[nodeId] = {
+            status: 'completed',
+            durationMs: nodeId === 'runSandbox' ? session.executionTimeMs || null : null,
+            updatedAt: now
+          };
+          hydratedEvents.push({ type: 'NODE_COMPLETED', node: nodeId, timestamp: now });
+        }
+      );
+    }
+
+    if (isAwaitingReview && !isCompleted) {
+      hydratedNodes.hitlGate = {
+        status: 'awaiting_review',
+        message: 'Awaiting mentor approval',
+        updatedAt: now
+      };
+      hydratedEvents.push({ type: 'INTERRUPT_REQUIRED', node: 'hitlGate', timestamp: now });
+      setInterruptData({
+        node: 'hitlGate',
+        status: 'AWAITING_REVIEW',
+        draftEvaluation: session.scorecard || {
+          correctnessScore: 85,
+          optimalityScore: 85,
+          qualityScore: 85,
+          edgeCaseScore: 85,
+          feedback: 'Resumed session awaiting HITL mentor approval.'
+        },
+        executionSummary: {
+          passedCount: session.passedCount ?? 0,
+          totalCount: session.totalCount ?? 0,
+          executionTimeMs: session.executionTimeMs ?? 0
+        }
+      });
+    } else {
+      setInterruptData(null);
+    }
+
+    if (isCompleted) {
+      hydratedNodes.hitlGate = { status: 'completed', updatedAt: now };
+      hydratedNodes.generateScorecard = { status: 'completed', updatedAt: now };
+      if (session.scorecard) {
+        hydratedEvents.push({ type: 'SCORECARD_READY', node: 'generateScorecard', timestamp: now });
+      }
+      setScorecard(session.scorecard || null);
+    } else {
+      setScorecard(null);
+    }
+
+    if (session?.executionMetrics) {
+      setTestResults({
+        passedCount: session.passedCount ?? 0,
+        totalCount: session.totalCount ?? 0,
+        executionTimeMs: session.executionTimeMs ?? 0,
+        stderr: session.executionMetrics.stderr || '',
+        stdout: session.executionMetrics.stdout || '',
+        compilerError: session.executionMetrics.compilerError || null,
+        results: session.executionMetrics.results || []
+      });
+    } else {
+      setTestResults(null);
+    }
+
+    setFollowUp(null);
+    setNodeStates(hydratedNodes);
+    setEvents(hydratedEvents);
+  }, []);
+
   useEffect(() => {
     if (!sessionId || !token) {
       setConnectionStatus('disconnected');
@@ -149,6 +228,7 @@ export function useInterviewStream({ sessionId, token, apiBase = getApiBaseUrl()
     followUp,
     interruptData,
     scorecard,
-    resetStream
+    resetStream,
+    hydrateStream
   };
 }

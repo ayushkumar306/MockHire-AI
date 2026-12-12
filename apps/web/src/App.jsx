@@ -155,7 +155,8 @@ export default function App() {
     followUp,
     interruptData,
     scorecard,
-    resetStream
+    resetStream,
+    hydrateStream
   } = useInterviewStream({ sessionId, token, apiBase: API_BASE });
 
   useEffect(() => {
@@ -355,19 +356,9 @@ export default function App() {
   };
 
   const handleResumeSession = (session) => {
-    resetStream();
+    hydrateStream(session);
     setArchivedScorecard(null);
-    setSampleTestResults(
-      session.executionMetrics
-        ? {
-            passedCount: session.passedCount ?? 0,
-            totalCount: session.totalCount ?? 0,
-            executionTimeMs: session.executionTimeMs ?? 0,
-            stderr: session.executionMetrics.stderr || '',
-            results: session.executionMetrics.results || []
-          }
-        : null
-    );
+    setSampleTestResults(null);
     const restoredProblem = session.problem || {
       slug: session.problemSlug || 'restored',
       title: session.problemTitle,

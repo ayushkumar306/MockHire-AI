@@ -1,7 +1,8 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, renderHook, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
+import { useInterviewStream } from '../src/hooks/useInterviewStream.js';
 import { AgentTraceTimeline } from '../src/components/AgentTraceTimeline.jsx';
 import { ScorecardModal } from '../src/components/ScorecardModal.jsx';
 import { AnalyticsArchiveView } from '../src/components/AnalyticsArchiveView.jsx';
@@ -269,7 +270,7 @@ describe('MockHire Web Components', () => {
     expect(screen.getByText('LRU Cache')).toBeInTheDocument();
   });
 
-  it('supports Reset Filters and Resume / View in Workspace in AnalyticsArchiveView', async () => {
+  it('supports Reset Filters and Resume in Workspace in AnalyticsArchiveView', async () => {
     const onResumeSession = vi.fn();
     render(
       <AnalyticsArchiveView apiBase="" token={null} onResumeSession={onResumeSession} />
@@ -284,7 +285,7 @@ describe('MockHire Web Components', () => {
     fireEvent.click(screen.getByText('Reset Filters'));
     expect(screen.getByText('Number of Islands')).toBeInTheDocument();
 
-    fireEvent.click(screen.getAllByText('Resume / View in Workspace')[0]);
+    fireEvent.click(screen.getAllByText('Resume in Workspace')[0]);
     expect(onResumeSession).toHaveBeenCalledWith(
       expect.objectContaining({ problemTitle: 'Number of Islands' })
     );
@@ -389,5 +390,31 @@ describe('MockHire Web Components', () => {
       />
     );
     expect(screen.getByText('Mentor HITL Approval Gate')).toBeInTheDocument();
+  });
+
+  it('hydrates trace nodeStates, testResults, and scorecard when resuming a completed session', () => {
+    const { result } = renderHook(() =>
+      useInterviewStream({ sessionId: null, token: null, apiBase: '' })
+    );
+
+    act(() => {
+      result.current.hydrateStream({
+        status: 'COMPLETED',
+        passedCount: 4,
+        totalCount: 4,
+        executionTimeMs: 52,
+        executionMetrics: {
+          results: [{ index: 0, passed: true, status: 'PASSED' }],
+          stderr: ''
+        },
+        scorecard: { overallScore: 94 }
+      });
+    });
+
+    expect(result.current.nodeStates.retrieveQuestion.status).toBe('completed');
+    expect(result.current.nodeStates.runSandbox.durationMs).toBe(52);
+    expect(result.current.nodeStates.generateScorecard.status).toBe('completed');
+    expect(result.current.testResults.passedCount).toBe(4);
+    expect(result.current.scorecard.overallScore).toBe(94);
   });
 });
