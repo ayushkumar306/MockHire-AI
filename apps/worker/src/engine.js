@@ -55,6 +55,21 @@ export async function createInterviewEngine({ pool, emitEvent, sandboxRunner, re
     return { status: 'EVALUATED', sessionId };
   }
 
+  async function triggerHitlGate({ sessionId, probeAnswer = null, evaluation = null, executionResult = null }) {
+    await graph.invoke(
+      {
+        sessionId,
+        forceHitl: true,
+        probeAnswer,
+        ...(evaluation ? { evaluation } : {}),
+        ...(executionResult ? { executionResult } : {})
+      },
+      { configurable: { thread_id: sessionId } }
+    );
+
+    return { status: 'AWAITING_REVIEW', sessionId };
+  }
+
   async function resumeHitl(jobData) {
     const { sessionId, approved, overrideScore, reviewerNotes } = jobData;
 
@@ -75,6 +90,7 @@ export async function createInterviewEngine({ pool, emitEvent, sandboxRunner, re
   return {
     graph,
     evaluateSubmission,
+    triggerHitlGate,
     resumeHitl
   };
 }

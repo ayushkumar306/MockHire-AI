@@ -98,6 +98,20 @@ export function createInlineExecutor({ pool, redis, sandboxRunner = null }) {
         throw err;
       }
     },
+    async runTriggerHitl(jobData) {
+      try {
+        const engine = await getEngine();
+        return await engine.triggerHitlGate(jobData);
+      } catch (err) {
+        await emitEvent(jobData.sessionId, {
+          type: 'WORKER_ERROR',
+          sessionId: jobData.sessionId,
+          timestamp: new Date().toISOString(),
+          message: err.message
+        });
+        throw err;
+      }
+    },
     async runResumeHitl(jobData) {
       try {
         const engine = await getEngine();

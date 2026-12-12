@@ -19,9 +19,18 @@ export const InterviewState = Annotation.Root({
   evaluation: Annotation({ reducer: (_, next) => next, default: () => null }),
   nextAction: Annotation({ reducer: (_, next) => next, default: () => 'proceed_hitl' }),
   followUpPrompt: Annotation({ reducer: (_, next) => next, default: () => null }),
+  probeAnswer: Annotation({ reducer: (_, next) => next, default: () => null }),
+  forceHitl: Annotation({ reducer: (_, next) => next, default: () => false }),
   reviewDecision: Annotation({ reducer: (_, next) => next, default: () => null }),
   scorecard: Annotation({ reducer: (_, next) => next, default: () => null })
 });
+
+export function routeFromStart(state) {
+  if (state.forceHitl) {
+    return 'prepareHitlGate';
+  }
+  return 'retrieveQuestion';
+}
 
 export function routeAfterEvaluate(state) {
   const exec = state.executionResult || {};
@@ -32,7 +41,7 @@ export function routeAfterEvaluate(state) {
 }
 
 export function routeAfterAdapt(state) {
-  if (state.nextAction === 'proceed_hitl') {
+  if (state.nextAction === 'proceed_hitl' || state.currentTurn >= 2 || state.probeAnswer) {
     return 'prepareHitlGate';
   }
   return END;
@@ -72,7 +81,10 @@ export function buildInterviewGraph({ pool, sandboxRunner, retriever, llm, emitE
     .addNode('prepareHitlGate', nodes.prepareHitlGate)
     .addNode('hitlGate', nodes.hitlGate)
     .addNode('generateScorecard', nodes.generateScorecard)
-    .addEdge(START, 'retrieveQuestion')
+    .addConditionalEdges(START, routeFromStart, {
+      prepareHitlGate: 'prepareHitlGate',
+      retrieveQuestion: 'retrieveQuestion'
+    })
     .addEdge('retrieveQuestion', 'runSandbox')
     .addEdge('runSandbox', 'evaluateCode')
     .addConditionalEdges('evaluateCode', routeAfterEvaluate, {

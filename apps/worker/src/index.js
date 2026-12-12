@@ -62,6 +62,22 @@ export function createWorkerRuntime({ pool, redisPub, connection, sandboxRunner,
       return { status: 'EVALUATED', sessionId };
     }
 
+    if (type === 'TRIGGER_HITL') {
+      const { probeAnswer, evaluation, executionResult } = job.data;
+      await activeGraph.invoke(
+        {
+          sessionId,
+          forceHitl: true,
+          probeAnswer: probeAnswer || null,
+          ...(evaluation ? { evaluation } : {}),
+          ...(executionResult ? { executionResult } : {})
+        },
+        config
+      );
+
+      return { status: 'AWAITING_REVIEW', sessionId };
+    }
+
     if (type === 'RESUME_HITL') {
       const { approved, overrideScore, reviewerNotes } = job.data;
       await activeGraph.invoke(

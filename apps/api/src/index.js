@@ -88,7 +88,10 @@ export function createApp({ pool, redis, queue, createSubscriber, corsOrigin, in
     res.json({ status: 'ok', service: 'mockhire-api', timestamp: new Date().toISOString() });
   });
 
-  app.use('/api/sessions', createSessionsRouter({ pool, queue, redis }));
+  app.use(
+    '/api/sessions',
+    createSessionsRouter({ pool, queue, redis, inlineExecutor: activeInlineExecutor })
+  );
   app.use(
     '/api/sessions/:id/submit',
     createSubmissionsRouter({ pool, queue, rateLimiter, inlineExecutor: activeInlineExecutor })

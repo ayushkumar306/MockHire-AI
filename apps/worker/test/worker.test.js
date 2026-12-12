@@ -218,6 +218,77 @@ describe('LangGraph Interview State Machine', () => {
     expect(scorecardEvent.scorecard.overallScore).toBe(95);
     expect(scorecardEvent.scorecard.reviewerApproval.reviewerNotes).toBe('Great optimal solution.');
   });
+
+  it('advances into hitlGate on current_turn >= 2 even for suboptimal code and supports forceHitl trigger', async () => {
+    const events = [];
+    const checkpointer = new MemorySaver();
+    const graph = buildInterviewGraph({
+      pool: null,
+      sandboxRunner: {
+        runSubmission: vi.fn().mockResolvedValue({
+          passedCount: 2,
+          totalCount: 2,
+          results: [{ index: 0, passed: true, isPublic: true }],
+          stdout: '',
+          stderr: '',
+          executionTimeMs: 30,
+          timedOut: false,
+          exitCode: 0
+        })
+      },
+      retriever: {
+        retrieve: vi.fn().mockResolvedValue({
+          chunks: [],
+          webFallback: [],
+          usedVectorSearch: false,
+          usedWebFallback: false
+        })
+      },
+      emitEvent: async (_sid, ev) => events.push(ev),
+      checkpointer
+    });
+
+    const config = { configurable: { thread_id: 'session-turn2' } };
+    // Even with nested loops (suboptimal O(N^2)), followUpProbe sets currentTurn=2 -> proceeds to hitlGate
+    await graph.invoke(
+      {
+        sessionId: 'session-turn2',
+        topic: 'arrays',
+        difficulty: 'easy',
+        language: 'python',
+        problemSlug: 'two-sum',
+        problemData: { title: 'Two Sum', testCases: [{ input: {}, expected: 1 }] },
+        sourceCode: 'def solve(nums, target):\n  for i in nums:\n    for j in nums:\n      pass',
+        currentTurn: 1,
+        maxTurns: 3
+      },
+      config
+    );
+
+    expect(events.some((e) => e.type === 'INTERRUPT_REQUIRED')).toBe(true);
+
+    // Also test direct forceHitl trigger on a separate thread
+    const directEvents = [];
+    const directGraph = buildInterviewGraph({
+      pool: null,
+      sandboxRunner: { runSubmission: vi.fn() },
+      retriever: { retrieve: vi.fn() },
+      emitEvent: async (_sid, ev) => directEvents.push(ev),
+      checkpointer: new MemorySaver()
+    });
+    const directCfg = { configurable: { thread_id: 'session-direct-hitl' } };
+    await directGraph.invoke(
+      {
+        sessionId: 'session-direct-hitl',
+        forceHitl: true,
+        probeAnswer: 'Partition grid using Union-Find across worker shards'
+      },
+      directCfg
+    );
+    expect(directEvents.some((e) => e.type === 'INTERRUPT_REQUIRED')).toBe(true);
+    await directGraph.invoke(new Command({ resume: { approved: true } }), directCfg);
+    expect(directEvents.some((e) => e.type === 'SCORECARD_READY')).toBe(true);
+  });
 });
 
 describe('Multi-Language Harness Builder & Compiler Error Parser', () => {

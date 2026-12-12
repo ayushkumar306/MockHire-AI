@@ -130,6 +130,7 @@ export default function App() {
   const [isStarting, setIsStarting] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+  const [isRequestingReview, setIsRequestingReview] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [activeView, setActiveView] = useState('workspace');
   const [archivedScorecard, setArchivedScorecard] = useState(null);
@@ -315,7 +316,7 @@ export default function App() {
       return;
     }
     try {
-      const res = await fetch(buildApiUrl(`/api/sessions/${sessionId}/probe-reply`, API_BASE), {
+      const res = await fetch(buildApiUrl(`/api/sessions/${sessionId}/probe`, API_BASE), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -324,9 +325,32 @@ export default function App() {
         body: JSON.stringify({ answer })
       });
       await parseApiResponse(res, 'Failed to record probe answer');
-      addToast('success', 'Conceptual probe answer recorded');
+      setSessionStatus('AWAITING_REVIEW');
+      addToast('success', 'Probe answer recorded · awaiting mentor HITL review');
     } catch (err) {
       addToast('error', err.message);
+    }
+  };
+
+  const handleRequestReview = async () => {
+    if (!sessionId || !token) return;
+    setIsRequestingReview(true);
+    try {
+      const res = await fetch(buildApiUrl(`/api/sessions/${sessionId}/probe`, API_BASE), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ requestReview: true })
+      });
+      await parseApiResponse(res, 'Failed to request mentor review');
+      setSessionStatus('AWAITING_REVIEW');
+      addToast('info', 'Entered HITL Mentor Review Gate');
+    } catch (err) {
+      addToast('error', err.message);
+    } finally {
+      setIsRequestingReview(false);
     }
   };
 
@@ -729,6 +753,8 @@ export default function App() {
                 onSubmitReview={handleSubmitReview}
                 isSubmittingReview={isSubmittingReview}
                 onAnswerProbe={handleAnswerProbe}
+                onRequestReview={handleRequestReview}
+                isRequestingReview={isRequestingReview}
                 events={events}
               />
             </div>

@@ -347,4 +347,47 @@ describe('MockHire Web Components', () => {
       screen.getByText('Consistent hashing with Union-Find across boundaries')
     ).toBeInTheDocument();
   });
+
+  it('shows Finalize & Request Mentor Review button after steps 1-5 complete and activates HITL card when step 6 runs', () => {
+    const onRequestReview = vi.fn();
+    const { rerender } = render(
+      <AgentTraceTimeline
+        connectionStatus="connected"
+        nodeStates={{
+          retrieveQuestion: { status: 'completed' },
+          runSandbox: { status: 'completed' },
+          evaluateCode: { status: 'completed' },
+          followUpProbe: { status: 'completed' },
+          adaptDifficulty: { status: 'completed' }
+        }}
+        testResults={null}
+        followUp={{
+          kind: 'conceptual_probe',
+          prompt: 'How would you scale this?'
+        }}
+        onRequestReview={onRequestReview}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Finalize & Request Mentor Review'));
+    expect(onRequestReview).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <AgentTraceTimeline
+        connectionStatus="connected"
+        nodeStates={{
+          retrieveQuestion: { status: 'completed' },
+          runSandbox: { status: 'completed' },
+          evaluateCode: { status: 'completed' },
+          followUpProbe: { status: 'completed' },
+          adaptDifficulty: { status: 'completed' },
+          hitlGate: { status: 'running' }
+        }}
+        testResults={null}
+        followUp={null}
+        onRequestReview={onRequestReview}
+      />
+    );
+    expect(screen.getByText('Mentor HITL Approval Gate')).toBeInTheDocument();
+  });
 });

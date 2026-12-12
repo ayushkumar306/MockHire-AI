@@ -72,6 +72,8 @@ export function AgentTraceTimeline({
   onSubmitReview,
   isSubmittingReview = false,
   onAnswerProbe,
+  onRequestReview,
+  isRequestingReview = false,
   events = []
 }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -84,6 +86,17 @@ export function AgentTraceTimeline({
     cleanCode: true
   });
   const hasRunningNode = Object.values(nodeStates || {}).some((s) => s?.status === 'running');
+  const stepsOneToFiveCompleted = [
+    'retrieveQuestion',
+    'runSandbox',
+    'evaluateCode',
+    'followUpProbe',
+    'adaptDifficulty'
+  ].every((id) => nodeStates?.[id]?.status === 'completed');
+  const isHitlActive =
+    Boolean(interruptData) ||
+    nodeStates?.hitlGate?.status === 'running' ||
+    nodeStates?.hitlGate?.status === 'awaiting_review';
 
   useEffect(() => {
     if (!hasRunningNode) return undefined;
@@ -170,7 +183,7 @@ export function AgentTraceTimeline({
               onAnswerProbe?.(trimmed);
               setProbeReply('');
             }}
-            className="mt-gutter-sm flex items-center gap-gutter-xs"
+            className="mt-gutter-sm flex flex-wrap items-center gap-gutter-xs"
           >
             <input
               type="text"
@@ -178,7 +191,7 @@ export function AgentTraceTimeline({
               onChange={(e) => setProbeReply(e.target.value)}
               placeholder="Type your conceptual probe answer..."
               aria-label="Follow-up probe answer"
-              className="flex-1 rounded border border-outline-variant bg-surface-container-low px-gutter-sm py-1.5 text-[12px] text-on-surface placeholder-on-surface-muted focus:border-secondary focus:outline-none"
+              className="min-w-[180px] flex-1 rounded border border-outline-variant bg-surface-container-low px-gutter-sm py-1.5 text-[12px] text-on-surface placeholder-on-surface-muted focus:border-secondary focus:outline-none"
             />
             <button
               type="submit"
@@ -186,12 +199,44 @@ export function AgentTraceTimeline({
             >
               Send ↵
             </button>
+            {stepsOneToFiveCompleted && !isHitlActive && !scorecard && onRequestReview && (
+              <button
+                type="button"
+                disabled={isRequestingReview}
+                onClick={onRequestReview}
+                className="inline-flex items-center gap-1 rounded border border-warning/40 bg-warning-container px-gutter-sm py-1.5 font-mono text-[11px] font-medium text-on-warning-container transition-colors hover:bg-warning hover:text-on-warning disabled:opacity-50"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span>
+                  {isRequestingReview ? 'Requesting...' : 'Finalize & Request Mentor Review'}
+                </span>
+              </button>
+            )}
           </form>
         </div>
       )}
 
+      {!followUp && stepsOneToFiveCompleted && !isHitlActive && !scorecard && onRequestReview && (
+        <div className="flex items-center justify-between gap-gutter-sm rounded-md border border-warning/30 bg-warning-container/15 px-gutter-md py-gutter-sm">
+          <span className="font-mono text-[11px] text-on-warning-container">
+            Steps 1–5 completed. Ready for mentor calibration.
+          </span>
+          <button
+            type="button"
+            disabled={isRequestingReview}
+            onClick={onRequestReview}
+            className="inline-flex items-center gap-1 rounded border border-warning/40 bg-warning-container px-gutter-sm py-1.5 font-mono text-[11px] font-medium text-on-warning-container transition-colors hover:bg-warning hover:text-on-warning disabled:opacity-50"
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>
+              {isRequestingReview ? 'Requesting...' : 'Finalize & Request Mentor Review'}
+            </span>
+          </button>
+        </div>
+      )}
+
       {/* Interactive HITL Mentor Review Card */}
-      {interruptData && !scorecard && (
+      {isHitlActive && !scorecard && (
         <form
           onSubmit={(e) => {
             e.preventDefault();

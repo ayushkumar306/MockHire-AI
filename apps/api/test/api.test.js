@@ -345,4 +345,45 @@ describe('MockHire API Gateway', () => {
       })
     );
   });
+
+  it('POST /api/sessions/:id/probe triggers HITL review gate and sets AWAITING_REVIEW', async () => {
+    const pool = {
+      query: vi
+        .fn()
+        .mockResolvedValueOnce({
+          rows: [{ id: '11111111-1111-1111-1111-111111111111', status: 'ACTIVE' }]
+        })
+        .mockResolvedValueOnce({
+          rows: [{ passed_count: 4, total_count: 4, execution_metrics: { executionTimeMs: 32 } }]
+        })
+        .mockResolvedValueOnce({ rows: [] })
+    };
+    const inlineExecutor = {
+      runTriggerHitl: vi.fn().mockResolvedValue({ status: 'AWAITING_REVIEW' }),
+      emitEvent: vi.fn()
+    };
+    const app = createApp({
+      pool,
+      redis: createMockRedis(0),
+      queue: { getWorkers: vi.fn().mockResolvedValue([]) },
+      createSubscriber: vi.fn(),
+      inlineExecutor
+    });
+    const token = signSessionToken({ userId: 'candidate-1' });
+
+    const res = await request(app)
+      .post('/api/sessions/11111111-1111-1111-1111-111111111111/probe')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ answer: 'Use sharded Redis + Union-Find' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('AWAITING_REVIEW');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(inlineExecutor.runTriggerHitl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: '11111111-1111-1111-1111-111111111111',
+        probeAnswer: 'Use sharded Redis + Union-Find'
+      })
+    );
+  });
 });

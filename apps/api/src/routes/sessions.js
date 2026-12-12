@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { optionalAuth, requireAuth, signSessionToken } from '../middleware/auth.js';
-import { localEventBus } from '../services/inlineExecutor.js';
+import { localEventBus, resolveExecutionMode } from '../services/inlineExecutor.js';
 
 const createSessionSchema = z.object({
   topic: z.string().min(1).max(64).default('arrays'),
@@ -30,7 +30,7 @@ const FALLBACK_PROBLEM = {
   }
 };
 
-export function createSessionsRouter({ pool, queue, redis }) {
+export function createSessionsRouter({ pool, queue, redis, inlineExecutor }) {
   const router = Router();
 
   router.get('/', optionalAuth, async (_req, res, next) => {
@@ -215,35 +215,105 @@ export function createSessionsRouter({ pool, queue, redis }) {
     }
   });
 
-  router.post('/:id/probe-reply', requireAuth, async (req, res, next) => {
+  const handleProbeOrRequestReview = async (req, res, next) => {
     try {
       const { id } = req.params;
       const answer = typeof req.body?.answer === 'string' ? req.body.answer.trim() : '';
-      if (!answer) {
-        return res.status(400).json({ error: 'Probe answer cannot be empty' });
+      const requestReview = Boolean(req.body?.requestReview);
+
+      if (!answer && !requestReview) {
+        return res.status(400).json({ error: 'Probe answer or requestReview flag is required' });
       }
 
-      const eventPayload = JSON.stringify({
-        type: 'PROBE_ANSWERED',
-        sessionId: id,
-        timestamp: new Date().toISOString(),
-        answer: answer.slice(0, 2000)
-      });
+      const sessionRes = await pool.query(
+        `SELECT id, status FROM interview_sessions WHERE id = $1`,
+        [id]
+      );
+      if (sessionRes.rows.length === 0) {
+        return res.status(404).json({ error: 'Interview session not found' });
+      }
 
       const channel = `session:events:${id}`;
-      if (redis && redis.status === 'ready') {
-        await redis.publish(channel, eventPayload).catch(() => {
-          localEventBus.emit(channel, eventPayload);
+      if (answer) {
+        const eventPayload = JSON.stringify({
+          type: 'PROBE_ANSWERED',
+          sessionId: id,
+          timestamp: new Date().toISOString(),
+          answer: answer.slice(0, 2000)
         });
-      } else {
-        localEventBus.emit(channel, eventPayload);
+        if (redis && redis.status === 'ready') {
+          await redis.publish(channel, eventPayload).catch(() => {
+            localEventBus.emit(channel, eventPayload);
+          });
+        } else {
+          localEventBus.emit(channel, eventPayload);
+        }
       }
 
-      return res.json({ status: 'RECORDED', sessionId: id });
+      // Fetch latest submission metrics to preserve sandbox telemetry in HITL gate
+      const subRes = await pool.query(
+        `SELECT passed_count, total_count, execution_metrics
+         FROM submissions
+         WHERE session_id = $1
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [id]
+      );
+      const latestSub = subRes.rows[0];
+      const executionResult = latestSub
+        ? {
+            passedCount: latestSub.passed_count || 0,
+            totalCount: latestSub.total_count || 0,
+            executionTimeMs: latestSub.execution_metrics?.executionTimeMs || 0
+          }
+        : null;
+
+      await pool.query(
+        `UPDATE interview_sessions SET status = 'AWAITING_REVIEW', updated_at = NOW() WHERE id = $1`,
+        [id]
+      );
+
+      const execPlan = await resolveExecutionMode(queue);
+      const hitlPayload = {
+        type: 'TRIGGER_HITL',
+        sessionId: id,
+        probeAnswer: answer || null,
+        executionResult
+      };
+
+      if (execPlan.mode === 'inline' && inlineExecutor?.runTriggerHitl) {
+        setImmediate(() => {
+          inlineExecutor.runTriggerHitl(hitlPayload).catch((err) => {
+            console.error('[mockhire-api] Inline HITL trigger error:', err.message);
+          });
+        });
+      } else if (execPlan.mode === 'queue' && queue) {
+        await queue.add('trigger-hitl', hitlPayload, { removeOnComplete: 100, removeOnFail: 100 });
+      } else if (inlineExecutor?.emitEvent) {
+        await inlineExecutor.emitEvent(id, {
+          type: 'INTERRUPT_REQUIRED',
+          node: 'hitlGate',
+          status: 'AWAITING_REVIEW',
+          timestamp: new Date().toISOString(),
+          draftEvaluation: {
+            correctnessScore: 85,
+            optimalityScore: 85,
+            qualityScore: 85,
+            edgeCaseScore: 85,
+            feedback: 'Candidate completed conceptual probe and requested mentor HITL review.'
+          },
+          executionSummary: executionResult || { passedCount: 0, totalCount: 0, executionTimeMs: 0 }
+        });
+      }
+
+      return res.json({ status: 'AWAITING_REVIEW', sessionId: id });
     } catch (error) {
       return next(error);
     }
-  });
+  };
+
+  router.post('/:id/probe', requireAuth, handleProbeOrRequestReview);
+  router.post('/:id/probe-reply', requireAuth, handleProbeOrRequestReview);
 
   return router;
 }
