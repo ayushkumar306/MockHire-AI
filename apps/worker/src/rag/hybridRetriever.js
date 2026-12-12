@@ -6,8 +6,9 @@ function hasValidKey(value) {
 }
 
 export class HybridRetriever {
-  constructor({ pool, embeddings = null, tavily = null } = {}) {
+  constructor({ pool, embeddings = null, tavily = null, tavilyTimeoutMs = 1500 } = {}) {
     this.pool = pool;
+    this.tavilyTimeoutMs = Number(tavilyTimeoutMs || 1500);
     this.embeddings =
       embeddings ||
       (hasValidKey(process.env.OPENAI_API_KEY)
@@ -85,10 +86,11 @@ export class HybridRetriever {
   }
 
   async fetchTavilyFallback(queryText) {
+    let timer;
     try {
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Tavily fallback timeout')), 3500)
-      );
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Tavily fallback timeout')), this.tavilyTimeoutMs);
+      });
       const response = await Promise.race([
         this.tavily.invoke({ query: `algorithm interview ${queryText}` }),
         timeoutPromise
@@ -107,6 +109,8 @@ export class HybridRetriever {
       }));
     } catch {
       return [];
+    } finally {
+      clearTimeout(timer);
     }
   }
 }

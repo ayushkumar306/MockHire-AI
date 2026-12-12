@@ -126,18 +126,7 @@ export function createSessionsRouter({ pool, queue }) {
       const session = insertResult.rows[0];
       const token = signSessionToken({ userId, sessionId: session.id, role: 'candidate' });
 
-      if (queue) {
-        await queue.add('session-init', {
-          type: 'SESSION_INITIALIZED',
-          sessionId: session.id,
-          topic,
-          difficulty,
-          language,
-          problemSlug: problem.slug
-        }).catch(() => {});
-      }
-
-      return res.status(201).json({
+      res.status(201).json({
         sessionId: session.id,
         token,
         status: session.status,
@@ -145,6 +134,34 @@ export function createSessionsRouter({ pool, queue }) {
         maxTurns: session.max_turns,
         problem
       });
+
+      // Run non-critical queue notification and rubric chunk enrichment asynchronously
+      setImmediate(async () => {
+        try {
+          await pool.query(
+            `SELECT id, chunk_type, content, metadata
+             FROM knowledge_chunks
+             WHERE problem_slug = $1 AND chunk_type IN ('RUBRIC', 'OPTIMAL_APPROACH', 'FOLLOW_UP')`,
+            [problem.slug]
+          );
+        } catch {
+          // Non-critical background prefetch
+        }
+        if (queue && typeof queue.add === 'function') {
+          queue
+            .add('session-init', {
+              type: 'SESSION_INITIALIZED',
+              sessionId: session.id,
+              topic,
+              difficulty,
+              language,
+              problemSlug: problem.slug
+            })
+            .catch(() => {});
+        }
+      });
+
+      return undefined;
     } catch (error) {
       return next(error);
     }

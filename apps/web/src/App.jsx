@@ -131,6 +131,10 @@ export default function App() {
   } = useInterviewStream({ sessionId, token, apiBase: API_BASE });
 
   useEffect(() => {
+    fetch(`${getApiBaseUrl()}/api/health`).catch(() => {});
+  }, []);
+
+  useEffect(() => {
     if (interruptData) {
       setSessionStatus('AWAITING_REVIEW');
       setIsModalOpen(true);

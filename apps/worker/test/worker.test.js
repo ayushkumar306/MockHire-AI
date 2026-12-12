@@ -139,6 +139,7 @@ describe('HybridRetriever', () => {
     };
 
     const retriever = new HybridRetriever({ pool, embeddings: null, tavily });
+    expect(retriever.tavilyTimeoutMs).toBe(1500);
     const out = await retriever.retrieve({ queryText: 'two sum', topic: 'arrays' });
 
     expect(pool.query).toHaveBeenCalledTimes(1);
