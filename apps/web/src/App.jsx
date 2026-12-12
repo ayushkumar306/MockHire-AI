@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   Award,
   CheckCircle2,
   ChevronRight,
@@ -121,7 +122,11 @@ export default function App() {
   const [token, setToken] = useState(null);
   const [sessionStatus, setSessionStatus] = useState('ACTIVE');
   const [problem, setProblem] = useState(null);
-  const [code, setCode] = useState(DEFAULT_STARTER_TEMPLATES.python);
+  const [codeByLang, setCodeByLang] = useState({ ...DEFAULT_STARTER_TEMPLATES });
+  const [customInput, setCustomInput] = useState(null);
+  const [sampleTestResults, setSampleTestResults] = useState(null);
+  const [isRunningSample, setIsRunningSample] = useState(false);
+  const [resumedScorecard, setResumedScorecard] = useState(null);
   const [isStarting, setIsStarting] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
@@ -176,6 +181,16 @@ export default function App() {
     return () => clearInterval(timer);
   }, [sessionId, sessionStatus]);
 
+  const code = codeByLang[language] ?? '';
+  const activeTestResults = testResults || sampleTestResults;
+  const activeScorecard = archivedScorecard || scorecard || resumedScorecard;
+
+  useEffect(() => {
+    if (testResults) {
+      setSampleTestResults(null);
+    }
+  }, [testResults]);
+
   useEffect(() => {
     if (interruptData) {
       setSessionStatus('AWAITING_REVIEW');
@@ -213,6 +228,9 @@ export default function App() {
     setIsStarting(true);
     setActiveView('workspace');
     setElapsedSeconds(0);
+    setSampleTestResults(null);
+    setResumedScorecard(null);
+    setArchivedScorecard(null);
     resetStream();
     try {
       const res = await fetch(buildApiUrl('/api/sessions', API_BASE), {
@@ -232,9 +250,11 @@ export default function App() {
       setToken(data.token);
       setSessionStatus(data.status || 'ACTIVE');
       setProblem(data.problem);
-      setCode(
-        data.problem?.starterCode?.[language] || DEFAULT_STARTER_TEMPLATES[language] || ''
-      );
+      setCodeByLang({
+        python: data.problem?.starterCode?.python || DEFAULT_STARTER_TEMPLATES.python,
+        cpp: data.problem?.starterCode?.cpp || DEFAULT_STARTER_TEMPLATES.cpp,
+        java: data.problem?.starterCode?.java || DEFAULT_STARTER_TEMPLATES.java
+      });
       addToast('success', `Interview started · ${data.problem?.title || targetTopic}`);
     } catch (err) {
       setErrorBanner(err.message);
@@ -244,17 +264,119 @@ export default function App() {
     }
   };
 
+  const handleCodeChange = (nextCode) => {
+    setCodeByLang((prev) => ({ ...prev, [language]: nextCode }));
+  };
+
   const handleLanguageChange = (nextLang) => {
     setLanguage(nextLang);
-    setCode(
-      problem?.starterCode?.[nextLang] || DEFAULT_STARTER_TEMPLATES[nextLang] || ''
-    );
   };
 
   const handleResetCode = () => {
-    setCode(
-      problem?.starterCode?.[language] || DEFAULT_STARTER_TEMPLATES[language] || ''
+    const starter =
+      problem?.starterCode?.[language] || DEFAULT_STARTER_TEMPLATES[language] || '';
+    setCodeByLang((prev) => ({ ...prev, [language]: starter }));
+    addToast('info', `Reset ${language} code to starter template`);
+  };
+
+  const handleRunSample = async () => {
+    if (!sessionId || !token) {
+      addToast('error', 'Start an interview session before running sample tests');
+      return;
+    }
+    setErrorBanner(null);
+    setIsRunningSample(true);
+    try {
+      const res = await fetch(buildApiUrl(`/api/sessions/${sessionId}/run-sample`, API_BASE), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ language, code, customInput })
+      });
+      const data = await parseApiResponse(res, 'Sample test execution failed');
+      setSampleTestResults(data);
+      addToast(
+        data.passedCount === data.totalCount ? 'success' : 'info',
+        `Sample tests: ${data.passedCount}/${data.totalCount} passed (${data.executionTimeMs}ms)`
+      );
+    } catch (err) {
+      setErrorBanner(err.message);
+      addToast('error', err.message);
+    } finally {
+      setIsRunningSample(false);
+    }
+  };
+
+  const handleAnswerProbe = async (answer) => {
+    if (!sessionId || !token) {
+      addToast('info', 'Probe answer saved locally');
+      return;
+    }
+    try {
+      const res = await fetch(buildApiUrl(`/api/sessions/${sessionId}/probe-reply`, API_BASE), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ answer })
+      });
+      await parseApiResponse(res, 'Failed to record probe answer');
+      addToast('success', 'Conceptual probe answer recorded');
+    } catch (err) {
+      addToast('error', err.message);
+    }
+  };
+
+  const handleResumeSession = (session) => {
+    resetStream();
+    setArchivedScorecard(null);
+    setSampleTestResults(
+      session.executionMetrics
+        ? {
+            passedCount: session.passedCount ?? 0,
+            totalCount: session.totalCount ?? 0,
+            executionTimeMs: session.executionTimeMs ?? 0,
+            stderr: session.executionMetrics.stderr || '',
+            results: session.executionMetrics.results || []
+          }
+        : null
     );
+    const restoredProblem = session.problem || {
+      slug: session.problemSlug || 'restored',
+      title: session.problemTitle,
+      difficulty: session.difficulty,
+      topic: session.topic,
+      description: `Resumed session #${String(session.sessionId).slice(0, 8)} (${session.problemTitle}).`,
+      testCases: []
+    };
+    const lang = session.language || 'python';
+    setSessionId(session.sessionId);
+    if (session.token) setToken(session.token);
+    setTopic(session.topic || 'arrays');
+    setDifficulty(session.difficulty || 'medium');
+    setLanguage(lang);
+    setSessionStatus(session.status || 'ACTIVE');
+    setProblem(restoredProblem);
+    setCodeByLang({
+      python:
+        lang === 'python' && session.latestCode
+          ? session.latestCode
+          : restoredProblem.starterCode?.python || DEFAULT_STARTER_TEMPLATES.python,
+      cpp:
+        lang === 'cpp' && session.latestCode
+          ? session.latestCode
+          : restoredProblem.starterCode?.cpp || DEFAULT_STARTER_TEMPLATES.cpp,
+      java:
+        lang === 'java' && session.latestCode
+          ? session.latestCode
+          : restoredProblem.starterCode?.java || DEFAULT_STARTER_TEMPLATES.java
+    });
+    setResumedScorecard(session.scorecard || null);
+    setActiveView('workspace');
+    addToast('info', `Loaded session #${String(session.sessionId).slice(0, 8)} into workspace`);
   };
 
   const handleSubmitCode = async () => {
@@ -381,151 +503,179 @@ export default function App() {
           </nav>
         </div>
 
-        {/* Center: Adaptive Difficulty Progression Pill */}
-        <nav
-          aria-label="Adaptive difficulty progression"
-          className="hidden items-center gap-gutter-md xl:flex"
-        >
-          <div className="flex items-center gap-gutter-xs rounded-md border border-outline bg-surface-container-low/90 px-gutter-xs py-gutter-xs">
-            {DIFFICULTIES.map((level, idx) => {
-              const isCurrent = difficulty === level;
-              const isUnlocked = DIFFICULTIES.indexOf(difficulty) > idx;
-              return (
-                <React.Fragment key={level}>
-                  {idx > 0 && <ChevronRight className="h-3 w-3 text-on-surface-variant" />}
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-sm px-gutter-sm py-gutter-xs font-mono text-[11px] uppercase ${
-                      isCurrent
-                        ? 'indigo-pill-glow bg-primary text-on-primary'
-                        : isUnlocked
-                          ? 'text-success'
-                          : 'text-on-surface-variant'
-                    }`}
-                  >
-                    <span>
-                      {level}
-                      {isCurrent ? ' · ACTIVE' : isUnlocked ? ' ✓' : ''}
+        {/* Center: Adaptive Difficulty Progression Pill (Live Workspace only) */}
+        {activeView === 'workspace' && (
+          <nav
+            aria-label="Adaptive difficulty progression"
+            className="hidden items-center gap-gutter-md xl:flex"
+          >
+            <div className="flex items-center gap-gutter-xs rounded-md border border-outline bg-surface-container-low/90 px-gutter-xs py-gutter-xs">
+              {DIFFICULTIES.map((level, idx) => {
+                const isCurrent = difficulty === level;
+                const isUnlocked = DIFFICULTIES.indexOf(difficulty) > idx;
+                return (
+                  <React.Fragment key={level}>
+                    {idx > 0 && <ChevronRight className="h-3 w-3 text-on-surface-variant" />}
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-sm px-gutter-sm py-gutter-xs font-mono text-[11px] uppercase ${
+                        isCurrent
+                          ? 'indigo-pill-glow bg-primary text-on-primary'
+                          : isUnlocked
+                            ? 'text-success'
+                            : 'text-on-surface-variant'
+                      }`}
+                    >
+                      <span>
+                        {level}
+                        {isCurrent ? ' · ACTIVE' : isUnlocked ? ' ✓' : ''}
+                      </span>
+                      {!isCurrent && !isUnlocked && <Lock className="h-3 w-3" />}
                     </span>
-                    {!isCurrent && !isUnlocked && <Lock className="h-3 w-3" />}
-                  </span>
-                </React.Fragment>
-              );
-            })}
-          </div>
-        </nav>
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          </nav>
+        )}
 
-        {/* Right: Timer, Connection Status, Role/Topic/Level Selectors & Start CTA */}
+        {/* Right: Context-Aware Controls */}
         <div className="flex flex-wrap items-center gap-gutter-sm">
-          {/* Elapsed Interview Timer Badge */}
-          <div
-            aria-label="Elapsed interview time"
-            className="inline-flex items-center gap-gutter-xs rounded border border-outline bg-surface-container-low px-gutter-sm py-gutter-xs font-mono text-[11px] tabular-nums text-on-surface"
-          >
-            <Clock className="h-3.5 w-3.5 text-primary-bright" />
-            <span>{formatElapsedTime(elapsedSeconds)}</span>
-          </div>
-
-          {/* API Warm/Cold + SSE Live Connection Indicator */}
-          <div
-            role="status"
-            aria-label="Connection status"
-            className={`inline-flex items-center gap-1.5 rounded-full border px-gutter-sm py-gutter-xs font-mono text-[11px] ${
-              connectionStatus === 'connected' && apiWarmState === 'warm'
-                ? 'border-success/30 bg-success-container/60 text-on-success-container'
-                : apiWarmState === 'warming' || connectionStatus === 'connecting'
-                  ? 'border-warning/30 bg-warning-container/60 text-on-warning-container'
-                  : apiWarmState === 'warm'
-                    ? 'border-primary/30 bg-primary-container/60 text-on-primary-container'
-                    : 'border-outline bg-surface-container-low text-on-surface-variant'
-            }`}
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                connectionStatus === 'connected'
-                  ? 'animate-pulse bg-success'
-                  : apiWarmState === 'warm'
-                    ? 'bg-primary-bright'
-                    : 'animate-pulse bg-warning'
-              }`}
-            />
-            <Wifi className="h-3 w-3" />
-            <span>
-              {apiWarmState === 'warming'
-                ? 'API Warming'
-                : apiWarmState === 'warm'
-                  ? 'API Warm'
-                  : 'API Cold'}
-              {' · '}
-              {connectionStatus === 'connected' ? 'SSE Live' : `SSE ${connectionStatus}`}
-            </span>
-          </div>
-
-          <select
-            aria-label="Target Role"
-            value={role}
-            onChange={(e) => setRole(e.target.value)}
-            className="rounded border border-outline bg-surface-container-low px-gutter-sm py-gutter-xs font-mono text-[11px] text-on-surface focus:border-primary focus:outline-none"
-          >
-            {ROLES.map((r) => (
-              <option key={r.id} value={r.id}>
-                Role: {r.label}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Topic"
-            value={topic}
-            onChange={(e) => setTopic(e.target.value)}
-            className="rounded border border-outline bg-surface-container-low px-gutter-sm py-gutter-xs font-mono text-[11px] text-on-surface focus:border-primary focus:outline-none"
-          >
-            {TOPICS.map((t) => (
-              <option key={t} value={t}>
-                Topic: {t}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Difficulty"
-            value={difficulty}
-            onChange={(e) => setDifficulty(e.target.value)}
-            className="rounded border border-outline bg-surface-container-low px-gutter-sm py-gutter-xs font-mono text-[11px] text-on-surface focus:border-primary focus:outline-none"
-          >
-            {DIFFICULTIES.map((d) => (
-              <option key={d} value={d}>
-                Level: {d}
-              </option>
-            ))}
-          </select>
-
-          <button
-            type="button"
-            onClick={() => handleStartSession()}
-            disabled={isStarting}
-            className="inline-flex items-center gap-gutter-xs rounded bg-primary px-gutter-md py-gutter-xs text-[12px] font-medium text-on-primary transition-colors duration-150 hover:bg-primary-bright disabled:opacity-50"
-          >
-            {isStarting ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <PlusCircle className="h-3.5 w-3.5" />
-            )}
-            <span>{isStarting ? 'Starting...' : sessionId ? 'New Session' : 'Start Interview'}</span>
-          </button>
-
-          {(interruptData || scorecard) && (
-            <button
-              type="button"
-              onClick={() => setIsModalOpen(true)}
-              className="inline-flex items-center gap-gutter-xs rounded border border-outline-variant bg-surface-container-high px-gutter-md py-gutter-xs text-[12px] font-medium text-on-surface transition-colors duration-150 hover:bg-surface-container-highest"
-            >
-              {scorecard ? (
-                <Award className="h-3.5 w-3.5 text-success" />
-              ) : (
-                <ShieldCheck className="h-3.5 w-3.5 text-warning" />
+          {activeView === 'archive' ? (
+            <>
+              {sessionId && (
+                <button
+                  type="button"
+                  onClick={() => setActiveView('workspace')}
+                  className="inline-flex items-center gap-gutter-xs rounded border border-primary/40 bg-primary-container px-gutter-md py-gutter-xs text-[12px] font-medium text-on-primary-container transition-colors hover:bg-primary hover:text-on-primary"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>Back to Live Session</span>
+                </button>
               )}
-              <span>{scorecard ? 'View Scorecard' : 'Review HITL Gate'}</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => handleStartSession()}
+                disabled={isStarting}
+                className="inline-flex items-center gap-gutter-xs rounded bg-primary px-gutter-md py-gutter-xs text-[12px] font-medium text-on-primary transition-colors duration-150 hover:bg-primary-bright disabled:opacity-50"
+              >
+                <PlusCircle className="h-3.5 w-3.5" />
+                <span>New Interview</span>
+              </button>
+            </>
+          ) : (
+            <>
+              {/* Elapsed Interview Timer Badge */}
+              <div
+                aria-label="Elapsed interview time"
+                className="inline-flex items-center gap-gutter-xs rounded border border-outline bg-surface-container-low px-gutter-sm py-gutter-xs font-mono text-[11px] tabular-nums text-on-surface"
+              >
+                <Clock className="h-3.5 w-3.5 text-primary-bright" />
+                <span>{formatElapsedTime(elapsedSeconds)}</span>
+              </div>
+
+              {/* API Warm/Cold + SSE Live Connection Indicator */}
+              <div
+                role="status"
+                aria-label="Connection status"
+                className={`inline-flex items-center gap-1.5 rounded-full border px-gutter-sm py-gutter-xs font-mono text-[11px] ${
+                  connectionStatus === 'connected' && apiWarmState === 'warm'
+                    ? 'border-success/30 bg-success-container/60 text-on-success-container'
+                    : apiWarmState === 'warming' || connectionStatus === 'connecting'
+                      ? 'border-warning/30 bg-warning-container/60 text-on-warning-container'
+                      : apiWarmState === 'warm'
+                        ? 'border-primary/30 bg-primary-container/60 text-on-primary-container'
+                        : 'border-outline bg-surface-container-low text-on-surface-variant'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    connectionStatus === 'connected'
+                      ? 'animate-pulse bg-success'
+                      : apiWarmState === 'warm'
+                        ? 'bg-primary-bright'
+                        : 'animate-pulse bg-warning'
+                  }`}
+                />
+                <Wifi className="h-3 w-3" />
+                <span>
+                  {apiWarmState === 'warming'
+                    ? 'API Warming'
+                    : apiWarmState === 'warm'
+                      ? 'API Warm'
+                      : 'API Cold'}
+                  {' · '}
+                  {connectionStatus === 'connected' ? 'SSE Live' : `SSE ${connectionStatus}`}
+                </span>
+              </div>
+
+              <select
+                aria-label="Target Role"
+                value={role}
+                onChange={(e) => setRole(e.target.value)}
+                className="rounded border border-outline bg-surface-container-low px-gutter-sm py-gutter-xs font-mono text-[11px] text-on-surface focus:border-primary focus:outline-none"
+              >
+                {ROLES.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    Role: {r.label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Topic"
+                value={topic}
+                onChange={(e) => setTopic(e.target.value)}
+                className="rounded border border-outline bg-surface-container-low px-gutter-sm py-gutter-xs font-mono text-[11px] text-on-surface focus:border-primary focus:outline-none"
+              >
+                {TOPICS.map((t) => (
+                  <option key={t} value={t}>
+                    Topic: {t}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Difficulty"
+                value={difficulty}
+                onChange={(e) => setDifficulty(e.target.value)}
+                className="rounded border border-outline bg-surface-container-low px-gutter-sm py-gutter-xs font-mono text-[11px] text-on-surface focus:border-primary focus:outline-none"
+              >
+                {DIFFICULTIES.map((d) => (
+                  <option key={d} value={d}>
+                    Level: {d}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => handleStartSession()}
+                disabled={isStarting}
+                className="inline-flex items-center gap-gutter-xs rounded bg-primary px-gutter-md py-gutter-xs text-[12px] font-medium text-on-primary transition-colors duration-150 hover:bg-primary-bright disabled:opacity-50"
+              >
+                {isStarting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <PlusCircle className="h-3.5 w-3.5" />
+                )}
+                <span>{isStarting ? 'Starting...' : sessionId ? 'New Session' : 'Start Interview'}</span>
+              </button>
+
+              {(interruptData || activeScorecard) && (
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(true)}
+                  className="inline-flex items-center gap-gutter-xs rounded border border-outline-variant bg-surface-container-high px-gutter-md py-gutter-xs text-[12px] font-medium text-on-surface transition-colors duration-150 hover:bg-surface-container-highest"
+                >
+                  {activeScorecard ? (
+                    <Award className="h-3.5 w-3.5 text-success" />
+                  ) : (
+                    <ShieldCheck className="h-3.5 w-3.5 text-warning" />
+                  )}
+                  <span>{activeScorecard ? 'View Scorecard' : 'Review HITL Gate'}</span>
+                </button>
+              )}
+            </>
           )}
         </div>
       </header>
@@ -550,6 +700,7 @@ export default function App() {
           <AnalyticsArchiveView
             apiBase={API_BASE}
             token={token}
+            onResumeSession={handleResumeSession}
             onSelectSession={(session) => {
               setArchivedScorecard(session.scorecard);
               setIsModalOpen(true);
@@ -564,18 +715,20 @@ export default function App() {
               problem={problem}
               onQuickStart={handleStartSession}
               isStarting={isStarting}
+              onCustomInputChange={setCustomInput}
             />
 
             <div className="flex-1 min-h-[380px]">
               <AgentTraceTimeline
                 connectionStatus={connectionStatus}
                 nodeStates={nodeStates}
-                testResults={testResults}
+                testResults={activeTestResults}
                 followUp={followUp}
                 interruptData={interruptData}
-                scorecard={scorecard}
+                scorecard={activeScorecard}
                 onSubmitReview={handleSubmitReview}
                 isSubmittingReview={isSubmittingReview}
+                onAnswerProbe={handleAnswerProbe}
                 events={events}
               />
             </div>
@@ -588,13 +741,15 @@ export default function App() {
               language={language}
               onLanguageChange={handleLanguageChange}
               code={code}
-              onCodeChange={setCode}
+              onCodeChange={handleCodeChange}
               onResetCode={handleResetCode}
+              onRunSample={handleRunSample}
+              isRunningSample={isRunningSample}
               onSubmit={handleSubmitCode}
               isSubmitting={isSubmitting}
               isEvaluating={isEvaluating}
               sessionStatus={sessionStatus}
-              testResults={testResults}
+              testResults={activeTestResults}
               events={events}
             />
           </div>
@@ -647,8 +802,8 @@ export default function App() {
           setIsModalOpen(false);
           setArchivedScorecard(null);
         }}
-        interruptData={archivedScorecard ? null : interruptData}
-        scorecard={archivedScorecard || scorecard}
+        interruptData={archivedScorecard || resumedScorecard ? null : interruptData}
+        scorecard={activeScorecard}
         onSubmitReview={handleSubmitReview}
         isSubmittingReview={isSubmittingReview}
       />

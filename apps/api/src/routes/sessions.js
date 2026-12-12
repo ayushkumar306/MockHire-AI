@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { optionalAuth, requireAuth, signSessionToken } from '../middleware/auth.js';
+import { localEventBus } from '../services/inlineExecutor.js';
 
 const createSessionSchema = z.object({
   topic: z.string().min(1).max(64).default('arrays'),
@@ -29,7 +30,7 @@ const FALLBACK_PROBLEM = {
   }
 };
 
-export function createSessionsRouter({ pool, queue }) {
+export function createSessionsRouter({ pool, queue, redis }) {
   const router = Router();
 
   router.get('/', optionalAuth, async (_req, res, next) => {
@@ -38,10 +39,11 @@ export function createSessionsRouter({ pool, queue }) {
         `SELECT s.id, s.user_id, s.topic, s.difficulty, s.language, s.status,
                 s.current_turn, s.max_turns, s.problem_slug, s.problem_data,
                 s.scorecard, s.created_at, s.updated_at,
+                sub.language AS latest_language, sub.source_code AS latest_code,
                 sub.passed_count, sub.total_count, sub.execution_metrics
          FROM interview_sessions s
          LEFT JOIN LATERAL (
-           SELECT passed_count, total_count, execution_metrics
+           SELECT language, source_code, passed_count, total_count, execution_metrics
            FROM submissions
            WHERE session_id = s.id
            ORDER BY created_at DESC
@@ -53,16 +55,20 @@ export function createSessionsRouter({ pool, queue }) {
 
       const sessions = result.rows.map((row) => ({
         sessionId: row.id,
+        token: signSessionToken({ userId: row.user_id, sessionId: row.id, role: 'candidate' }),
         userId: row.user_id,
         topic: row.topic,
         difficulty: row.difficulty,
-        language: row.language,
+        language: row.latest_language || row.language,
         status: row.status,
         currentTurn: row.current_turn,
         maxTurns: row.max_turns,
         problemSlug: row.problem_slug,
         problemTitle: row.problem_data?.title || row.problem_slug || 'Coding Challenge',
+        problem: row.problem_data || null,
+        latestCode: row.latest_code || null,
         scorecard: row.scorecard || null,
+        executionMetrics: row.execution_metrics || null,
         passedCount: row.passed_count ?? row.scorecard?.passedCount ?? 0,
         totalCount: row.total_count ?? row.scorecard?.totalCount ?? 0,
         executionTimeMs:
@@ -182,7 +188,7 @@ export function createSessionsRouter({ pool, queue }) {
       }
 
       const subsRes = await pool.query(
-        `SELECT id, language, passed_count, total_count, execution_metrics, created_at
+        `SELECT id, language, source_code, passed_count, total_count, execution_metrics, created_at
          FROM submissions
          WHERE session_id = $1
          ORDER BY created_at DESC
@@ -204,6 +210,36 @@ export function createSessionsRouter({ pool, queue }) {
         scorecard: s.scorecard,
         submissions: subsRes.rows
       });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  router.post('/:id/probe-reply', requireAuth, async (req, res, next) => {
+    try {
+      const { id } = req.params;
+      const answer = typeof req.body?.answer === 'string' ? req.body.answer.trim() : '';
+      if (!answer) {
+        return res.status(400).json({ error: 'Probe answer cannot be empty' });
+      }
+
+      const eventPayload = JSON.stringify({
+        type: 'PROBE_ANSWERED',
+        sessionId: id,
+        timestamp: new Date().toISOString(),
+        answer: answer.slice(0, 2000)
+      });
+
+      const channel = `session:events:${id}`;
+      if (redis && redis.status === 'ready') {
+        await redis.publish(channel, eventPayload).catch(() => {
+          localEventBus.emit(channel, eventPayload);
+        });
+      } else {
+        localEventBus.emit(channel, eventPayload);
+      }
+
+      return res.json({ status: 'RECORDED', sessionId: id });
     } catch (error) {
       return next(error);
     }

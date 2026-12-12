@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { createInterviewEngine } from '@mockhire/worker';
+import { createInterviewEngine, DockerSandboxRunner } from '@mockhire/worker';
 
 export const localEventBus = new EventEmitter();
 localEventBus.setMaxListeners(100);
@@ -42,8 +42,16 @@ export async function resolveExecutionMode(queue) {
   }
 }
 
-export function createInlineExecutor({ pool, redis }) {
+export function createInlineExecutor({ pool, redis, sandboxRunner = null }) {
   let enginePromise = null;
+  let activeSandbox = sandboxRunner;
+
+  function getSandbox() {
+    if (!activeSandbox) {
+      activeSandbox = new DockerSandboxRunner();
+    }
+    return activeSandbox;
+  }
 
   const emitEvent = async (sessionId, event) => {
     const channel = `session:events:${sessionId}`;
@@ -73,6 +81,9 @@ export function createInlineExecutor({ pool, redis }) {
 
   return {
     emitEvent,
+    async runSampleTests({ language, sourceCode, testCases }) {
+      return getSandbox().runSubmission({ language, sourceCode, testCases });
+    },
     async runEvaluation(jobData) {
       try {
         const engine = await getEngine();

@@ -298,4 +298,51 @@ describe('MockHire API Gateway', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(inlineExecutor.runEvaluation).toHaveBeenCalledTimes(1);
   });
+
+  it('POST /api/sessions/:id/run-sample executes only public/custom sample cases synchronously', async () => {
+    const pool = {
+      query: vi.fn().mockResolvedValueOnce({
+        rows: [
+          {
+            id: '11111111-1111-1111-1111-111111111111',
+            problem_data: {
+              testCases: [
+                { input: { nums: [2, 7], target: 9 }, expected: [0, 1], isPublic: true },
+                { input: { nums: [3, 3], target: 6 }, expected: [0, 1], isPublic: false }
+              ]
+            }
+          }
+        ]
+      })
+    };
+    const inlineExecutor = {
+      runSampleTests: vi.fn().mockResolvedValue({
+        passedCount: 1,
+        totalCount: 1,
+        results: [{ index: 0, passed: true, status: 'PASSED' }],
+        executionTimeMs: 18
+      })
+    };
+    const app = createApp({
+      pool,
+      redis: createMockRedis(0),
+      queue: { add: vi.fn() },
+      createSubscriber: vi.fn(),
+      inlineExecutor
+    });
+    const token = signSessionToken({ userId: 'candidate-1' });
+
+    const res = await request(app)
+      .post('/api/sessions/11111111-1111-1111-1111-111111111111/run-sample')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ language: 'python', code: 'def solve(): return [0, 1]' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.mode).toBe('sample');
+    expect(inlineExecutor.runSampleTests).toHaveBeenCalledWith(
+      expect.objectContaining({
+        testCases: [{ input: { nums: [2, 7], target: 9 }, expected: [0, 1], isPublic: true }]
+      })
+    );
+  });
 });

@@ -262,23 +262,47 @@ describe('MockHire Web Components', () => {
     expect(await screen.findByText('Preferred Language')).toBeInTheDocument();
     expect(screen.getByText('Average Placement Score')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByLabelText('Toggle details for Number of Islands'));
+    fireEvent.click(await screen.findByLabelText('Toggle details for Number of Islands'));
     expect(screen.getByText(/Past Submission Snapshot/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Staff' }));
-    expect(screen.getByText('Merge Intervals')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'SDE-2' }));
+    expect(screen.getByText('LRU Cache')).toBeInTheDocument();
   });
 
-  it('triggers onResetCode on Ctrl+Shift+R in CodeEditorPane', () => {
+  it('supports Reset Filters and Resume / View in Workspace in AnalyticsArchiveView', async () => {
+    const onResumeSession = vi.fn();
+    render(
+      <AnalyticsArchiveView apiBase="" token={null} onResumeSession={onResumeSession} />
+    );
+
+    expect(await screen.findByText('Number of Islands')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Filter session archive'), {
+      target: { value: 'nonexistent-query-xyz' }
+    });
+    expect(screen.getByText('Reset Filters')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Reset Filters'));
+    expect(screen.getByText('Number of Islands')).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByText('Resume / View in Workspace')[0]);
+    expect(onResumeSession).toHaveBeenCalledWith(
+      expect.objectContaining({ problemTitle: 'Number of Islands' })
+    );
+  });
+
+  it('triggers onResetCode on Ctrl+Shift+R and supports Run Sample Tests & Format Code', () => {
     const onResetCode = vi.fn();
+    const onRunSample = vi.fn();
+    const onCodeChange = vi.fn();
     render(
       <CodeEditorPane
         problem={{ title: 'Two Sum' }}
         language="python"
         onLanguageChange={vi.fn()}
-        code="x"
-        onCodeChange={vi.fn()}
+        code={'def solve():\treturn []   '}
+        onCodeChange={onCodeChange}
         onResetCode={onResetCode}
+        onRunSample={onRunSample}
         onSubmit={vi.fn()}
         isSubmitting={false}
         isEvaluating={false}
@@ -288,5 +312,39 @@ describe('MockHire Web Components', () => {
 
     fireEvent.keyDown(window, { key: 'R', ctrlKey: true, shiftKey: true });
     expect(onResetCode).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText('Run Sample Tests'));
+    expect(onRunSample).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText('Format Code'));
+    expect(onCodeChange).toHaveBeenCalledWith('def solve():    return []\n');
+  });
+
+  it('allows candidate to answer Follow-Up Probe directly in AgentTraceTimeline', () => {
+    const onAnswerProbe = vi.fn();
+    render(
+      <AgentTraceTimeline
+        connectionStatus="connected"
+        nodeStates={{}}
+        testResults={null}
+        followUp={{
+          kind: 'conceptual_probe',
+          prompt: 'How would you shard this across nodes?'
+        }}
+        onAnswerProbe={onAnswerProbe}
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText('Follow-up probe answer'), {
+      target: { value: 'Consistent hashing with Union-Find across boundaries' }
+    });
+    fireEvent.click(screen.getByText('Send ↵'));
+
+    expect(onAnswerProbe).toHaveBeenCalledWith(
+      'Consistent hashing with Union-Find across boundaries'
+    );
+    expect(
+      screen.getByText('Consistent hashing with Union-Find across boundaries')
+    ).toBeInTheDocument();
   });
 });

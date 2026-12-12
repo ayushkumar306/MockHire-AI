@@ -7,7 +7,7 @@ import Redis from 'ioredis';
 import { Queue } from 'bullmq';
 import { createRateLimiter } from './middleware/rateLimiter.js';
 import { createSessionsRouter } from './routes/sessions.js';
-import { createSubmissionsRouter } from './routes/submissions.js';
+import { createSubmissionsRouter, createRunSampleRouter } from './routes/submissions.js';
 import { createStreamRouter } from './routes/stream.js';
 import { createReviewRouter } from './routes/review.js';
 import { ensureDatabaseSchema } from './db/ensureSchema.js';
@@ -88,10 +88,14 @@ export function createApp({ pool, redis, queue, createSubscriber, corsOrigin, in
     res.json({ status: 'ok', service: 'mockhire-api', timestamp: new Date().toISOString() });
   });
 
-  app.use('/api/sessions', createSessionsRouter({ pool, queue }));
+  app.use('/api/sessions', createSessionsRouter({ pool, queue, redis }));
   app.use(
     '/api/sessions/:id/submit',
     createSubmissionsRouter({ pool, queue, rateLimiter, inlineExecutor: activeInlineExecutor })
+  );
+  app.use(
+    '/api/sessions/:id/run-sample',
+    createRunSampleRouter({ pool, rateLimiter, inlineExecutor: activeInlineExecutor })
   );
   app.use('/api/sessions/:id/stream', createStreamRouter({ createSubscriber }));
   app.use(

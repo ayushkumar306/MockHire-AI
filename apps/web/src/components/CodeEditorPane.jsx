@@ -11,7 +11,11 @@ import {
   Loader2,
   Sparkles,
   GripHorizontal,
-  AlertTriangle
+  AlertTriangle,
+  FlaskConical,
+  Copy,
+  Check,
+  Wand2
 } from 'lucide-react';
 
 const LANGUAGE_PILLS = [
@@ -33,6 +37,8 @@ export function CodeEditorPane({
   code,
   onCodeChange,
   onResetCode,
+  onRunSample,
+  isRunningSample = false,
   onSubmit,
   isSubmitting,
   isEvaluating,
@@ -43,7 +49,30 @@ export function CodeEditorPane({
   const [activeConsoleTab, setActiveConsoleTab] = useState('results');
   const [isDrawerCollapsed, setIsDrawerCollapsed] = useState(false);
   const [drawerHeight, setDrawerHeight] = useState(220);
+  const [copiedTemplate, setCopiedTemplate] = useState(false);
   const dragStartRef = useRef(null);
+
+  const handleCopyTemplate = async () => {
+    const starter = problem?.starterCode?.[language] || code || '';
+    try {
+      await navigator.clipboard?.writeText(starter);
+      setCopiedTemplate(true);
+      setTimeout(() => setCopiedTemplate(false), 1500);
+    } catch {
+      // Clipboard unavailable in headless/test context
+    }
+  };
+
+  const handleFormatCode = () => {
+    const formatted = (code || '')
+      .replace(/\t/g, '    ')
+      .split('\n')
+      .map((line) => line.replace(/\s+$/g, ''))
+      .join('\n')
+      .trimEnd()
+      .concat('\n');
+    onCodeChange(formatted);
+  };
 
   const handleKeyDown = useCallback(
     (e) => {
@@ -87,7 +116,7 @@ export function CodeEditorPane({
     window.addEventListener('mouseup', onMouseUp);
   };
 
-  const busy = isSubmitting || isEvaluating;
+  const busy = isSubmitting || isEvaluating || isRunningSample;
   const hasDiagnostics = Boolean(testResults?.stderr || testResults?.compilerError);
 
   return (
@@ -118,16 +147,56 @@ export function CodeEditorPane({
           })}
         </div>
 
-        <div className="flex items-center gap-gutter-sm">
+        <div className="flex flex-wrap items-center gap-gutter-xs">
+          <button
+            type="button"
+            onClick={handleCopyTemplate}
+            aria-label="Copy Starter Template"
+            className="inline-flex items-center gap-1 rounded border border-outline bg-surface-container-low px-gutter-sm py-gutter-xs text-[11px] font-medium text-on-surface-variant transition-colors hover:border-outline-variant hover:text-on-surface"
+          >
+            {copiedTemplate ? (
+              <Check className="h-3.5 w-3.5 text-success" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
+            <span>{copiedTemplate ? 'Copied' : 'Copy Template'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleFormatCode}
+            aria-label="Format Code"
+            className="inline-flex items-center gap-1 rounded border border-outline bg-surface-container-low px-gutter-sm py-gutter-xs text-[11px] font-medium text-on-surface-variant transition-colors hover:border-outline-variant hover:text-on-surface"
+          >
+            <Wand2 className="h-3.5 w-3.5" />
+            <span>Format Code</span>
+          </button>
+
           {onResetCode && (
             <button
               type="button"
               onClick={onResetCode}
               aria-label="Reset starter code"
-              className="inline-flex items-center gap-gutter-xs rounded border border-outline bg-surface-container-low px-gutter-sm py-gutter-xs text-[12px] font-medium text-on-surface-variant transition-colors duration-150 hover:border-outline-variant hover:text-on-surface"
+              className="inline-flex items-center gap-1 rounded border border-outline bg-surface-container-low px-gutter-sm py-gutter-xs text-[11px] font-medium text-on-surface-variant transition-colors duration-150 hover:border-outline-variant hover:text-on-surface"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Reset</span>
+            </button>
+          )}
+
+          {onRunSample && (
+            <button
+              type="button"
+              onClick={onRunSample}
+              disabled={busy || !problem}
+              className="inline-flex items-center gap-1.5 rounded border border-outline-variant bg-surface-container-high px-gutter-md py-gutter-xs text-[12px] font-medium text-on-surface transition-colors hover:bg-surface-container-highest disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isRunningSample ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-primary-bright" />
+              ) : (
+                <FlaskConical className="h-3.5 w-3.5 text-primary-bright" />
+              )}
+              <span>{isRunningSample ? 'Running...' : 'Run Sample Tests'}</span>
             </button>
           )}
 
@@ -137,7 +206,7 @@ export function CodeEditorPane({
             disabled={busy || !problem || sessionStatus !== 'ACTIVE'}
             className="inline-flex items-center justify-center gap-gutter-xs rounded border border-on-primary/20 bg-gradient-to-r from-primary to-primary-bright px-gutter-lg py-gutter-xs text-[13px] font-medium text-on-primary shadow-sm transition-opacity duration-150 hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {busy ? (
+            {isSubmitting || isEvaluating ? (
               <>
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 <span>{isSubmitting ? 'Queueing...' : 'Running Sandbox...'}</span>

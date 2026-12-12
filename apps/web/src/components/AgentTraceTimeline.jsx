@@ -71,10 +71,13 @@ export function AgentTraceTimeline({
   scorecard = null,
   onSubmitReview,
   isSubmittingReview = false,
+  onAnswerProbe,
   events = []
 }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [mentorNotes, setMentorNotes] = useState('');
+  const [probeReply, setProbeReply] = useState('');
+  const [probeReplies, setProbeReplies] = useState([]);
   const [checkedItems, setCheckedItems] = useState({
     complexity: true,
     edgeCases: true,
@@ -143,6 +146,47 @@ export function AgentTraceTimeline({
           <p className="mt-gutter-sm text-[13px] leading-relaxed text-on-surface">
             {followUp.prompt}
           </p>
+
+          {probeReplies.length > 0 && (
+            <div className="mt-gutter-sm space-y-1">
+              {probeReplies.map((reply, idx) => (
+                <div
+                  key={idx}
+                  className="rounded border border-outline bg-surface-container-low px-gutter-sm py-1 text-[12px] text-on-surface-variant"
+                >
+                  <span className="font-mono text-[10px] text-primary-bright">You: </span>
+                  {reply}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const trimmed = probeReply.trim();
+              if (!trimmed) return;
+              setProbeReplies((prev) => [...prev, trimmed]);
+              onAnswerProbe?.(trimmed);
+              setProbeReply('');
+            }}
+            className="mt-gutter-sm flex items-center gap-gutter-xs"
+          >
+            <input
+              type="text"
+              value={probeReply}
+              onChange={(e) => setProbeReply(e.target.value)}
+              placeholder="Type your conceptual probe answer..."
+              aria-label="Follow-up probe answer"
+              className="flex-1 rounded border border-outline-variant bg-surface-container-low px-gutter-sm py-1.5 text-[12px] text-on-surface placeholder-on-surface-muted focus:border-secondary focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="rounded bg-primary px-gutter-md py-1.5 font-mono text-[11px] font-medium text-on-primary hover:bg-primary-bright"
+            >
+              Send ↵
+            </button>
+          </form>
         </div>
       )}
 

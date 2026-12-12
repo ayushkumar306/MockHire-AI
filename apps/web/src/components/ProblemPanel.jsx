@@ -82,7 +82,12 @@ export function renderRichDescription(description = '') {
   });
 }
 
-export function ProblemPanel({ problem, onQuickStart, isStarting = false }) {
+export function ProblemPanel({
+  problem,
+  onQuickStart,
+  isStarting = false,
+  onCustomInputChange
+}) {
   const publicTests = (problem?.testCases || []).filter((tc) => tc.isPublic !== false);
   const [activeTab, setActiveTab] = useState(0);
   const [copiedIdx, setCopiedIdx] = useState(null);
@@ -90,11 +95,11 @@ export function ProblemPanel({ problem, onQuickStart, isStarting = false }) {
 
   useEffect(() => {
     setActiveTab(0);
-    if (publicTests[0]?.input) {
-      setCustomInput(JSON.stringify(publicTests[0].input, null, 2));
-    } else {
-      setCustomInput('{\n  "nums": [2, 7, 11, 15],\n  "target": 9\n}');
-    }
+    const initial = publicTests[0]?.input
+      ? JSON.stringify(publicTests[0].input, null, 2)
+      : '{\n  "nums": [2, 7, 11, 15],\n  "target": 9\n}';
+    setCustomInput(initial);
+    onCustomInputChange?.(null);
   }, [problem?.slug]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleCopy = async (text, idx) => {
@@ -320,7 +325,15 @@ export function ProblemPanel({ problem, onQuickStart, isStarting = false }) {
                 aria-label="Custom Input JSON"
                 rows={3}
                 value={customInput}
-                onChange={(e) => setCustomInput(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCustomInput(val);
+                  try {
+                    onCustomInputChange?.(val.trim() ? JSON.parse(val) : null);
+                  } catch {
+                    // Wait until valid JSON before attaching to sample test run
+                  }
+                }}
                 className="w-full rounded border border-outline bg-surface p-gutter-sm font-mono text-[12px] text-on-surface focus:border-primary focus:outline-none"
               />
             </div>

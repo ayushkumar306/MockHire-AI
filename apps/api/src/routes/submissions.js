@@ -108,3 +108,60 @@ export function createSubmissionsRouter({ pool, queue, rateLimiter, inlineExecut
 
   return router;
 }
+
+const sampleRunSchema = z.object({
+  language: z.enum(['python', 'cpp', 'java']),
+  code: z.string().min(1, 'Source code cannot be empty').max(65536, 'Source code exceeds 64KB limit'),
+  customInput: z.any().optional()
+});
+
+export function createRunSampleRouter({ pool, rateLimiter, inlineExecutor }) {
+  const router = Router({ mergeParams: true });
+
+  router.post('/', requireAuth, rateLimiter, async (req, res, next) => {
+    try {
+      const { id: sessionId } = req.params;
+      const parsed = sampleRunSchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Invalid sample run payload', details: parsed.error.flatten() });
+      }
+
+      const sessionRes = await pool.query(
+        `SELECT id, problem_data FROM interview_sessions WHERE id = $1`,
+        [sessionId]
+      );
+      if (sessionRes.rows.length === 0) {
+        return res.status(404).json({ error: 'Interview session not found' });
+      }
+
+      const problemData = sessionRes.rows[0].problem_data || {};
+      const publicCases = (problemData.testCases || []).filter((tc) => tc.isPublic !== false);
+      const { language, code, customInput } = parsed.data;
+
+      const casesToRun = [...publicCases];
+      if (customInput !== undefined && customInput !== null) {
+        casesToRun.push({
+          input: customInput,
+          expected: publicCases[0]?.expected ?? null,
+          isPublic: true,
+          isCustom: true
+        });
+      }
+
+      const result = await inlineExecutor.runSampleTests({
+        language,
+        sourceCode: code,
+        testCases: casesToRun
+      });
+
+      return res.json({
+        mode: 'sample',
+        ...result
+      });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  return router;
+}
