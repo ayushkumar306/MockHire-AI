@@ -1,11 +1,12 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, renderHook, act } from '@testing-library/react';
+import { render, screen, fireEvent, renderHook, act, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { useInterviewStream } from '../src/hooks/useInterviewStream.js';
 import { AgentTraceTimeline } from '../src/components/AgentTraceTimeline.jsx';
 import { ScorecardModal } from '../src/components/ScorecardModal.jsx';
 import { AnalyticsArchiveView } from '../src/components/AnalyticsArchiveView.jsx';
+import { AuthModal } from '../src/components/AuthModal.jsx';
 import { CodeEditorPane } from '../src/components/CodeEditorPane.jsx';
 import { ProblemPanel } from '../src/components/ProblemPanel.jsx';
 import { buildApiUrl, getApiBaseUrl } from '../src/config/api.js';
@@ -416,5 +417,126 @@ describe('MockHire Web Components', () => {
     expect(result.current.nodeStates.generateScorecard.status).toBe('completed');
     expect(result.current.testResults.passedCount).toBe(4);
     expect(result.current.scorecard.overallScore).toBe(94);
+  });
+
+  it('supports AuthModal Sign In / Create Account tabs, registration submit, and Continue as Guest', async () => {
+    const onAuthSuccess = vi.fn();
+    const onContinueGuest = vi.fn();
+    const onClose = vi.fn();
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 201,
+      text: async () =>
+        JSON.stringify({
+          token: 'jwt-test-token',
+          user: {
+            id: '22222222-2222-2222-2222-222222222222',
+            fullName: 'Ayush Kumar',
+            email: 'ayush@example.com',
+            targetRole: 'Staff Engineer'
+          }
+        })
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      render(
+        <AuthModal
+          isOpen
+          apiBase="https://api.example.com"
+          onAuthSuccess={onAuthSuccess}
+          onContinueGuest={onContinueGuest}
+          onClose={onClose}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Create Account' }));
+      fireEvent.change(screen.getByLabelText('Full Name'), { target: { value: 'Ayush Kumar' } });
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ayush@example.com' } });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret123' } });
+      fireEvent.change(screen.getByLabelText('Target Role'), { target: { value: 'Staff Engineer' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Create Account & Continue' }));
+
+      await waitFor(() => {
+        expect(onAuthSuccess).toHaveBeenCalledWith(
+          expect.objectContaining({
+            token: 'jwt-test-token',
+            user: expect.objectContaining({ fullName: 'Ayush Kumar', targetRole: 'Staff Engineer' })
+          })
+        );
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Continue as Guest' }));
+      expect(onContinueGuest).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('highlights personal sessions with Yours badge and My Sessions filter in AnalyticsArchiveView', async () => {
+    const currentUser = {
+      id: '22222222-2222-2222-2222-222222222222',
+      fullName: 'Ayush Kumar',
+      targetRole: 'Staff Engineer'
+    };
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          sessions: [
+            {
+              sessionId: 'sess-mine',
+              userId: currentUser.id,
+              accountId: currentUser.id,
+              candidateName: 'Ayush Kumar',
+              isMine: true,
+              topic: 'graphs',
+              difficulty: 'hard',
+              language: 'python',
+              status: 'COMPLETED',
+              problemTitle: 'Course Schedule II',
+              passedCount: 4,
+              totalCount: 4,
+              scorecard: { overallScore: 95 }
+            },
+            {
+              sessionId: 'sess-other',
+              userId: 'guest-other',
+              candidateName: 'Guest Candidate',
+              isMine: false,
+              topic: 'arrays',
+              difficulty: 'easy',
+              language: 'python',
+              status: 'ACTIVE',
+              problemTitle: 'Two Sum',
+              passedCount: 2,
+              totalCount: 3
+            }
+          ]
+        })
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      render(
+        <AnalyticsArchiveView
+          apiBase=""
+          token="jwt-user"
+          currentUser={currentUser}
+          onSelectSession={vi.fn()}
+        />
+      );
+
+      expect(await screen.findByText('Course Schedule II')).toBeInTheDocument();
+      expect(screen.getByText('Yours')).toBeInTheDocument();
+      expect(screen.getByText('Two Sum')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'My Sessions' }));
+      expect(screen.getByText('Course Schedule II')).toBeInTheDocument();
+      expect(screen.queryByText('Two Sum')).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -4,10 +4,24 @@
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
--- 1. Interview Sessions
+-- 1. Users & Candidate Profiles
+CREATE TABLE IF NOT EXISTS users (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    full_name TEXT NOT NULL,
+    email TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    target_role TEXT NOT NULL DEFAULT 'SDE-1',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
+
+-- 2. Interview Sessions
 CREATE TABLE IF NOT EXISTS interview_sessions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id TEXT NOT NULL,
+    account_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    candidate_name TEXT,
     topic TEXT NOT NULL,
     difficulty TEXT NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard')),
     language TEXT NOT NULL CHECK (language IN ('python', 'cpp', 'java')),
@@ -21,7 +35,11 @@ CREATE TABLE IF NOT EXISTS interview_sessions (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE interview_sessions ADD COLUMN IF NOT EXISTS account_id UUID REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE interview_sessions ADD COLUMN IF NOT EXISTS candidate_name TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON interview_sessions (user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_account_id ON interview_sessions (account_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_status ON interview_sessions (status);
 
 -- 2. Code Submissions

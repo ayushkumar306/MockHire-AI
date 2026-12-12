@@ -122,11 +122,16 @@ function normalizeSession(raw) {
     raw.hitlDecision ||
     (raw.status === 'AWAITING_REVIEW' || approved === false ? 'revision' : sc ? 'approved' : 'active');
   const userId = raw.userId || raw.user_id || 'Candidate';
+  const accountId = raw.accountId || raw.account_id || null;
+  const candidateName = raw.candidateName || raw.candidate_name || userId;
 
   return {
     sessionId: raw.sessionId || raw.id,
     token: raw.token || null,
     userId,
+    accountId,
+    candidateName,
+    isMine: Boolean(raw.isMine),
     role: raw.role || inferRole(userId),
     topic: raw.topic || 'arrays',
     difficulty: raw.difficulty || 'medium',
@@ -185,6 +190,7 @@ export function exportSessionJson(session) {
 export function AnalyticsArchiveView({
   apiBase = getApiBaseUrl(),
   token = null,
+  currentUser = null,
   onSelectSession,
   onResumeSession
 }) {
@@ -195,7 +201,14 @@ export function AnalyticsArchiveView({
   const [statusFilter, setStatusFilter] = useState('all');
   const [difficultyFilter, setDifficultyFilter] = useState('all');
   const [roleFilter, setRoleFilter] = useState('all');
+  const [onlyMine, setOnlyMine] = useState(false);
   const [expandedIds, setExpandedIds] = useState({});
+
+  useEffect(() => {
+    if (!currentUser) {
+      setOnlyMine(false);
+    }
+  }, [currentUser]);
 
   useEffect(() => {
     let cancelled = false;
@@ -232,9 +245,28 @@ export function AnalyticsArchiveView({
     };
   }, [apiBase, token]);
 
+  const annotatedSessions = useMemo(
+    () =>
+      sessions.map((s) => ({
+        ...s,
+        candidateName: s.candidateName || s.userId,
+        isMine: Boolean(
+          s.isMine ||
+            (currentUser?.id && (s.accountId === currentUser.id || s.userId === currentUser.id))
+        )
+      })),
+    [sessions, currentUser]
+  );
+
+  const scopedSessions = useMemo(
+    () => (onlyMine && currentUser ? annotatedSessions.filter((s) => s.isMine) : annotatedSessions),
+    [annotatedSessions, onlyMine, currentUser]
+  );
+
   const filteredSessions = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    return sessions.filter((s) => {
+    return annotatedSessions.filter((s) => {
+      const matchesMine = !onlyMine || !currentUser || s.isMine;
       const matchesStatus = statusFilter === 'all' || s.hitlDecision === statusFilter;
       const matchesDifficulty = difficultyFilter === 'all' || s.difficulty === difficultyFilter;
       const matchesRole = roleFilter === 'all' || s.role === roleFilter;
@@ -242,21 +274,23 @@ export function AnalyticsArchiveView({
         !q ||
         String(s.sessionId).toLowerCase().includes(q) ||
         String(s.userId).toLowerCase().includes(q) ||
+        String(s.candidateName).toLowerCase().includes(q) ||
         String(s.problemTitle).toLowerCase().includes(q);
-      return matchesStatus && matchesDifficulty && matchesRole && matchesText;
+      return matchesMine && matchesStatus && matchesDifficulty && matchesRole && matchesText;
     });
-  }, [sessions, searchQuery, statusFilter, difficultyFilter, roleFilter]);
+  }, [annotatedSessions, onlyMine, currentUser, searchQuery, statusFilter, difficultyFilter, roleFilter]);
 
   const resetFilters = () => {
     setSearchQuery('');
     setStatusFilter('all');
     setDifficultyFilter('all');
     setRoleFilter('all');
+    setOnlyMine(false);
   };
 
   const metrics = useMemo(() => {
-    const total = sessions.length;
-    const scoredList = sessions.filter((s) => typeof s.scorecard?.overallScore === 'number');
+    const total = scopedSessions.length;
+    const scoredList = scopedSessions.filter((s) => typeof s.scorecard?.overallScore === 'number');
     const avgScore =
       scoredList.length > 0
         ? (
@@ -264,12 +298,12 @@ export function AnalyticsArchiveView({
           ).toFixed(1)
         : null;
 
-    const totalTests = sessions.reduce((acc, s) => acc + (s.totalCount || 0), 0);
-    const passedTests = sessions.reduce((acc, s) => acc + (s.passedCount || 0), 0);
+    const totalTests = scopedSessions.reduce((acc, s) => acc + (s.totalCount || 0), 0);
+    const passedTests = scopedSessions.reduce((acc, s) => acc + (s.passedCount || 0), 0);
     const passRate = totalTests > 0 ? ((passedTests / totalTests) * 100).toFixed(1) : null;
 
     const langCounts = {};
-    sessions.forEach((s) => {
+    scopedSessions.forEach((s) => {
       const lang = s.language || 'python';
       langCounts[lang] = (langCounts[lang] || 0) + 1;
     });
@@ -283,10 +317,10 @@ export function AnalyticsArchiveView({
       passRate,
       preferredLanguage
     };
-  }, [sessions]);
+  }, [scopedSessions]);
 
   const trajectoryPoints = useMemo(() => {
-    const scoredChrono = [...sessions]
+    const scoredChrono = [...scopedSessions]
       .filter((s) => typeof s.scorecard?.overallScore === 'number')
       .reverse()
       .slice(-8);
@@ -312,11 +346,11 @@ export function AnalyticsArchiveView({
         label: s.problemTitle
       };
     });
-  }, [sessions]);
+  }, [scopedSessions]);
 
   const topicMastery = useMemo(() => {
     const grouped = {};
-    sessions.forEach((s) => {
+    scopedSessions.forEach((s) => {
       const hasScore = typeof s.scorecard?.overallScore === 'number';
       const hasTests = (s.totalCount || 0) > 0;
       if (!hasScore && !hasTests) return;
@@ -342,7 +376,7 @@ export function AnalyticsArchiveView({
       count: vals.length,
       color: colorMap[topic] || 'bg-primary'
     }));
-  }, [sessions]);
+  }, [scopedSessions]);
 
   const toggleExpanded = (sessionId) => {
     setExpandedIds((prev) => ({ ...prev, [sessionId]: !prev[sessionId] }));
@@ -577,6 +611,37 @@ export function AnalyticsArchiveView({
           </div>
 
           <div className="flex flex-wrap items-center gap-gutter-sm">
+            {currentUser && (
+              <div
+                className="flex items-center gap-gutter-xs rounded-md border border-primary/30 bg-surface-container-low p-0.5"
+                role="group"
+                aria-label="Filter by ownership"
+              >
+                <button
+                  type="button"
+                  onClick={() => setOnlyMine(false)}
+                  className={`rounded-sm px-2 py-gutter-xs font-mono text-[11px] transition-colors ${
+                    !onlyMine
+                      ? 'border border-outline-variant bg-surface-container-high text-on-surface'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  All Sessions
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOnlyMine(true)}
+                  className={`rounded-sm px-2 py-gutter-xs font-mono text-[11px] transition-colors ${
+                    onlyMine
+                      ? 'border border-primary/50 bg-primary text-on-primary'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  My Sessions
+                </button>
+              </div>
+            )}
+
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-on-surface-variant" />
               <input
@@ -706,13 +771,22 @@ export function AnalyticsArchiveView({
                         onClick={() =>
                           onResumeSession ? onResumeSession(session) : onSelectSession?.(session)
                         }
-                        className="cursor-pointer transition-colors duration-150 hover:bg-surface-container-high/40"
+                        className={`cursor-pointer transition-colors duration-150 hover:bg-surface-container-high/40 ${
+                          session.isMine ? 'border-l-2 border-l-indigo-400 bg-indigo-500/5' : ''
+                        }`}
                       >
                         <td className="px-gutter-md py-gutter-md font-mono text-[11px] text-on-surface">
                           #{String(session.sessionId).slice(0, 11)}
                         </td>
                         <td className="px-gutter-md py-gutter-md text-on-surface">
-                          {session.userId}
+                          <div className="flex items-center gap-2">
+                            <span>{session.candidateName || session.userId}</span>
+                            {session.isMine && (
+                              <span className="rounded-full border border-indigo-400/40 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-300">
+                                Yours
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-gutter-md py-gutter-md text-on-surface">
                           {session.problemTitle}

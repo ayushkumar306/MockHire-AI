@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import request from 'supertest';
 import { createApp, createCorsOriginValidator } from '../src/index.js';
 import { signSessionToken } from '../src/middleware/auth.js';
+import { hashPassword } from '../src/routes/auth.js';
 
 function createMockRedis(currentCount = 0) {
   return {
@@ -385,5 +386,167 @@ describe('MockHire API Gateway', () => {
         probeAnswer: 'Use sharded Redis + Union-Find'
       })
     );
+  });
+
+  it('POST /api/auth/register creates a user profile and returns JWT token', async () => {
+    const pool = {
+      query: vi
+        .fn()
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              id: '22222222-2222-2222-2222-222222222222',
+              full_name: 'Ayush Kumar',
+              email: 'ayush@example.com',
+              target_role: 'Staff Engineer',
+              created_at: new Date().toISOString()
+            }
+          ]
+        })
+    };
+    const app = createApp({ pool, redis: createMockRedis(), queue: { add: vi.fn() }, createSubscriber: vi.fn() });
+
+    const res = await request(app).post('/api/auth/register').send({
+      fullName: 'Ayush Kumar',
+      email: 'Ayush@Example.com',
+      password: 'supersecretpassword',
+      targetRole: 'Staff Engineer'
+    });
+
+    expect(res.status).toBe(201);
+    expect(res.body.token).toBeTruthy();
+    expect(res.body.user).toEqual(
+      expect.objectContaining({
+        id: '22222222-2222-2222-2222-222222222222',
+        fullName: 'Ayush Kumar',
+        email: 'ayush@example.com',
+        targetRole: 'Staff Engineer'
+      })
+    );
+    expect(pool.query).toHaveBeenCalledTimes(2);
+    expect(pool.query.mock.calls[1][1][1]).toBe('ayush@example.com');
+  });
+
+  it('POST /api/auth/login verifies scrypt hash and returns JWT token + user', async () => {
+    const storedHash = hashPassword('password123');
+    const pool = {
+      query: vi.fn().mockResolvedValueOnce({
+        rows: [
+          {
+            id: '22222222-2222-2222-2222-222222222222',
+            full_name: 'Ayush Kumar',
+            email: 'ayush@example.com',
+            password_hash: storedHash,
+            target_role: 'SDE-2',
+            created_at: new Date().toISOString()
+          }
+        ]
+      })
+    };
+    const app = createApp({ pool, redis: createMockRedis(), queue: { add: vi.fn() }, createSubscriber: vi.fn() });
+
+    const res = await request(app).post('/api/auth/login').send({
+      email: 'ayush@example.com',
+      password: 'password123'
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.token).toBeTruthy();
+    expect(res.body.user.targetRole).toBe('SDE-2');
+  });
+
+  it('GET /api/auth/me requires an account JWT and returns user profile', async () => {
+    const accountId = '22222222-2222-2222-2222-222222222222';
+    const pool = {
+      query: vi.fn().mockResolvedValueOnce({
+        rows: [
+          {
+            id: accountId,
+            full_name: 'Ayush Kumar',
+            email: 'ayush@example.com',
+            target_role: 'ML Engineer',
+            created_at: new Date().toISOString()
+          }
+        ]
+      })
+    };
+    const app = createApp({ pool, redis: createMockRedis(), queue: { add: vi.fn() }, createSubscriber: vi.fn() });
+
+    const guestToken = signSessionToken({ userId: 'sde-1-candidate', isGuest: true });
+    const guestRes = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${guestToken}`);
+    expect(guestRes.status).toBe(401);
+
+    const userToken = signSessionToken({
+      userId: accountId,
+      email: 'ayush@example.com',
+      fullName: 'Ayush Kumar',
+      targetRole: 'ML Engineer',
+      isGuest: false
+    });
+    const okRes = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${userToken}`);
+    expect(okRes.status).toBe(200);
+    expect(okRes.body.user.fullName).toBe('Ayush Kumar');
+    expect(okRes.body.user.targetRole).toBe('ML Engineer');
+  });
+
+  it('POST /api/sessions associates account_id and candidate_name for authenticated users', async () => {
+    const accountId = '22222222-2222-2222-2222-222222222222';
+    const pool = {
+      query: vi
+        .fn()
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              problem_slug: 'two-sum',
+              title: 'Two Sum',
+              difficulty: 'easy',
+              topic: 'arrays',
+              content: 'Find two indices.',
+              metadata: { constraints: [], testCases: [], starterCode: { python: 'def solve(): pass' } }
+            }
+          ]
+        })
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              id: '11111111-1111-1111-1111-111111111111',
+              user_id: accountId,
+              account_id: accountId,
+              candidate_name: 'Ayush Kumar',
+              topic: 'arrays',
+              difficulty: 'easy',
+              language: 'python',
+              status: 'ACTIVE',
+              current_turn: 1,
+              max_turns: 3,
+              problem_slug: 'two-sum',
+              problem_data: { title: 'Two Sum' }
+            }
+          ]
+        })
+    };
+    const app = createApp({
+      pool,
+      redis: createMockRedis(),
+      queue: { add: vi.fn().mockResolvedValue({ id: 'job-1' }) },
+      createSubscriber: vi.fn()
+    });
+    const userToken = signSessionToken({
+      userId: accountId,
+      fullName: 'Ayush Kumar',
+      targetRole: 'Staff Engineer',
+      isGuest: false
+    });
+
+    const res = await request(app)
+      .post('/api/sessions')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ topic: 'arrays', difficulty: 'easy', language: 'python' });
+
+    expect(res.status).toBe(201);
+    const insertArgs = pool.query.mock.calls[1][1];
+    expect(insertArgs[1]).toBe(accountId);
+    expect(insertArgs[2]).toBe('Ayush Kumar');
   });
 });

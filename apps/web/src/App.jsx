@@ -4,13 +4,18 @@ import {
   ArrowLeft,
   Award,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Clock,
   Info,
   Loader2,
   Lock,
+  LogIn,
+  LogOut,
+  Mail,
   PlusCircle,
   ShieldCheck,
+  User,
   Wifi,
   X
 } from 'lucide-react';
@@ -18,11 +23,13 @@ import { CodeEditorPane } from './components/CodeEditorPane.jsx';
 import { AgentTraceTimeline } from './components/AgentTraceTimeline.jsx';
 import { ScorecardModal } from './components/ScorecardModal.jsx';
 import { AnalyticsArchiveView } from './components/AnalyticsArchiveView.jsx';
+import { AuthModal } from './components/AuthModal.jsx';
 import { ProblemPanel } from './components/ProblemPanel.jsx';
 import { useInterviewStream } from './hooks/useInterviewStream.js';
 import { buildApiUrl, getApiBaseUrl } from './config/api.js';
 
 const API_BASE = getApiBaseUrl();
+const AUTH_STORAGE_KEY = 'mockhire_auth';
 
 const ROLES = [
   { id: 'sde-1', label: 'SDE-1' },
@@ -30,6 +37,38 @@ const ROLES = [
   { id: 'staff', label: 'Staff Engineer' },
   { id: 'ml-engineer', label: 'ML Engineer' }
 ];
+
+function mapTargetRoleToId(targetRole) {
+  if (!targetRole) return null;
+  const normalized = String(targetRole).toLowerCase().trim();
+  const match = ROLES.find(
+    (r) => r.id === normalized || r.label.toLowerCase() === normalized
+  );
+  return match ? match.id : null;
+}
+
+function loadStoredAuth() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage?.getItem(AUTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed?.token && parsed?.user) {
+      return parsed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function getInitials(name) {
+  if (!name) return 'C';
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'C';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
 const TOPICS = ['arrays', 'graphs', 'dynamic-programming', 'intervals'];
 const DIFFICULTIES = ['easy', 'medium', 'hard'];
 
@@ -114,7 +153,15 @@ function deriveLiveStatus({ sessionId, sessionStatus, isSubmitting, nodeStates }
 }
 
 export default function App() {
-  const [role, setRole] = useState('sde-1');
+  const [authToken, setAuthToken] = useState(() => loadStoredAuth()?.token || null);
+  const [currentUser, setCurrentUser] = useState(() => loadStoredAuth()?.user || null);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState('login');
+  const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
+  const [role, setRole] = useState(() => {
+    const stored = loadStoredAuth();
+    return mapTargetRoleToId(stored?.user?.targetRole) || 'sde-1';
+  });
   const [topic, setTopic] = useState('arrays');
   const [difficulty, setDifficulty] = useState('medium');
   const [language, setLanguage] = useState('python');
@@ -174,6 +221,50 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!authToken) return undefined;
+    let active = true;
+    fetch(buildApiUrl('/api/auth/me', API_BASE), {
+      headers: { Authorization: `Bearer ${authToken}` }
+    })
+      .then(async (res) => {
+        if (res.status === 401 || res.status === 403) {
+          throw new Error('SESSION_EXPIRED');
+        }
+        if (!res.ok) return null;
+        return parseApiResponse(res, 'Failed to load user profile');
+      })
+      .then((data) => {
+        if (!active || !data?.user) return;
+        setCurrentUser(data.user);
+        const mappedRole = mapTargetRoleToId(data.user.targetRole);
+        if (mappedRole) setRole(mappedRole);
+        try {
+          window.localStorage?.setItem(
+            AUTH_STORAGE_KEY,
+            JSON.stringify({ token: authToken, user: data.user })
+          );
+        } catch {
+          // ignore storage quota errors
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        if (err?.message === 'SESSION_EXPIRED') {
+          setAuthToken(null);
+          setCurrentUser(null);
+          try {
+            window.localStorage?.removeItem(AUTH_STORAGE_KEY);
+          } catch {
+            // ignore
+          }
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [authToken]);
+
+  useEffect(() => {
     if (!sessionId || sessionStatus === 'COMPLETED') {
       return undefined;
     }
@@ -218,6 +309,36 @@ export default function App() {
     sessionStatus === 'ACTIVE' &&
     Object.values(nodeStates || {}).some((n) => n?.status === 'running');
 
+  const handleAuthSuccess = ({ token: nextAuthToken, user }) => {
+    setAuthToken(nextAuthToken);
+    setCurrentUser(user);
+    const mappedRole = mapTargetRoleToId(user?.targetRole);
+    if (mappedRole) {
+      setRole(mappedRole);
+    }
+    try {
+      window.localStorage?.setItem(
+        AUTH_STORAGE_KEY,
+        JSON.stringify({ token: nextAuthToken, user })
+      );
+    } catch {
+      // ignore storage errors
+    }
+    addToast('success', `Signed in as ${user?.fullName || user?.email}`);
+  };
+
+  const handleSignOut = () => {
+    setAuthToken(null);
+    setCurrentUser(null);
+    setIsProfileMenuOpen(false);
+    try {
+      window.localStorage?.removeItem(AUTH_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    addToast('info', 'Signed out · switched to Guest mode');
+  };
+
   const handleStartSession = async (overrideParams = null) => {
     const targetRole = overrideParams?.role || role;
     const targetTopic = overrideParams?.topic || topic;
@@ -235,14 +356,18 @@ export default function App() {
     setArchivedScorecard(null);
     resetStream();
     try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (authToken) {
+        headers.Authorization = `Bearer ${authToken}`;
+      }
       const res = await fetch(buildApiUrl('/api/sessions', API_BASE), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           topic: targetTopic,
           difficulty: targetDifficulty,
           language,
-          userId: `${targetRole}-candidate`
+          userId: currentUser?.id || `${targetRole}-candidate`
         })
       });
       const data = await parseApiResponse(res, 'Failed to initialize session');
@@ -692,6 +817,99 @@ export default function App() {
               )}
             </>
           )}
+
+          {/* Candidate Profile Pill or Sign In Button */}
+          {currentUser ? (
+            <div className="relative">
+              <button
+                type="button"
+                aria-label="Candidate profile menu"
+                aria-expanded={isProfileMenuOpen}
+                onClick={() => setIsProfileMenuOpen((prev) => !prev)}
+                className="inline-flex items-center gap-2 rounded-full border border-primary/35 bg-surface-container-high/90 py-1 pl-1.5 pr-2.5 text-left transition hover:border-primary/60 hover:bg-surface-container-highest"
+              >
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 font-mono text-[10px] font-semibold text-white">
+                  {getInitials(currentUser.fullName)}
+                </span>
+                <span className="hidden flex-col leading-tight sm:flex">
+                  <span className="text-[11px] font-medium text-on-surface">
+                    {currentUser.fullName}
+                  </span>
+                  <span className="font-mono text-[9px] text-primary-bright">
+                    {currentUser.targetRole || 'SDE-1'}
+                  </span>
+                </span>
+                <ChevronDown className="h-3.5 w-3.5 text-on-surface-variant" />
+              </button>
+
+              {isProfileMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Candidate account details"
+                  className="absolute right-0 mt-2 w-64 rounded-xl border border-white/10 bg-[#0B101D]/95 p-3 shadow-2xl backdrop-blur-xl"
+                >
+                  <div className="border-b border-white/10 pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-600 font-mono text-xs font-semibold text-white">
+                        {getInitials(currentUser.fullName)}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-slate-100">
+                          {currentUser.fullName}
+                        </p>
+                        <p className="flex items-center gap-1 truncate text-[11px] text-slate-400">
+                          <Mail className="h-3 w-3 shrink-0" />
+                          {currentUser.email}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="mt-2 flex items-center justify-between rounded-md bg-white/5 px-2.5 py-1.5 text-[11px]">
+                      <span className="flex items-center gap-1 text-slate-400">
+                        <User className="h-3 w-3" />
+                        Target Role
+                      </span>
+                      <span className="font-mono font-medium text-indigo-300">
+                        {currentUser.targetRole || 'SDE-1'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="mt-2 flex flex-col gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveView('archive');
+                        setIsProfileMenuOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-200 transition hover:bg-white/5"
+                    >
+                      <span>View My Sessions</span>
+                      <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSignOut}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-rose-300 transition hover:bg-rose-500/10"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setAuthModalMode('login');
+                setIsAuthModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded border border-outline-variant bg-surface-container-high px-gutter-md py-gutter-xs text-[12px] font-medium text-on-surface transition-colors hover:border-primary/50 hover:bg-surface-container-highest"
+            >
+              <LogIn className="h-3.5 w-3.5 text-primary-bright" />
+              <span>Sign In</span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -714,7 +932,8 @@ export default function App() {
         <main className="flex flex-1 flex-col">
           <AnalyticsArchiveView
             apiBase={API_BASE}
-            token={token}
+            token={authToken || token}
+            currentUser={currentUser}
             onResumeSession={handleResumeSession}
             onSelectSession={(session) => {
               setArchivedScorecard(session.scorecard);
@@ -823,6 +1042,17 @@ export default function App() {
         scorecard={activeScorecard}
         onSubmitReview={handleSubmitReview}
         isSubmittingReview={isSubmittingReview}
+      />
+
+      <AuthModal
+        isOpen={isAuthModalOpen}
+        initialMode={authModalMode}
+        apiBase={API_BASE}
+        onClose={() => setIsAuthModalOpen(false)}
+        onAuthSuccess={handleAuthSuccess}
+        onContinueGuest={() => {
+          addToast('info', 'Continuing in Guest mode');
+        }}
       />
     </div>
   );

@@ -8,8 +8,11 @@ const createSessionSchema = z.object({
   topic: z.string().min(1).max(64).default('arrays'),
   difficulty: z.enum(['easy', 'medium', 'hard']).default('medium'),
   language: z.enum(['python', 'cpp', 'java']).default('python'),
-  userId: z.string().min(1).max(128).optional()
+  userId: z.string().min(1).max(128).optional(),
+  candidateName: z.string().min(1).max(120).optional()
 });
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const FALLBACK_PROBLEM = {
   slug: 'two-sum',
@@ -33,12 +36,12 @@ const FALLBACK_PROBLEM = {
 export function createSessionsRouter({ pool, queue, redis, inlineExecutor }) {
   const router = Router();
 
-  router.get('/', optionalAuth, async (_req, res, next) => {
+  router.get('/', optionalAuth, async (req, res, next) => {
     try {
       const result = await pool.query(
-        `SELECT s.id, s.user_id, s.topic, s.difficulty, s.language, s.status,
-                s.current_turn, s.max_turns, s.problem_slug, s.problem_data,
-                s.scorecard, s.created_at, s.updated_at,
+        `SELECT s.id, s.user_id, s.account_id, s.candidate_name, s.topic, s.difficulty,
+                s.language, s.status, s.current_turn, s.max_turns, s.problem_slug,
+                s.problem_data, s.scorecard, s.created_at, s.updated_at,
                 sub.language AS latest_language, sub.source_code AS latest_code,
                 sub.passed_count, sub.total_count, sub.execution_metrics
          FROM interview_sessions s
@@ -53,10 +56,22 @@ export function createSessionsRouter({ pool, queue, redis, inlineExecutor }) {
          LIMIT 50`
       );
 
+      const authUserId = !req.user?.isGuest ? req.user?.userId : null;
+
       const sessions = result.rows.map((row) => ({
         sessionId: row.id,
-        token: signSessionToken({ userId: row.user_id, sessionId: row.id, role: 'candidate' }),
+        token: signSessionToken({
+          userId: row.user_id,
+          fullName: row.candidate_name || undefined,
+          sessionId: row.id,
+          role: 'candidate'
+        }),
         userId: row.user_id,
+        accountId: row.account_id || null,
+        candidateName: row.candidate_name || row.user_id,
+        isMine: Boolean(
+          authUserId && (row.account_id === authUserId || row.user_id === authUserId)
+        ),
         topic: row.topic,
         difficulty: row.difficulty,
         language: row.latest_language || row.language,
@@ -91,7 +106,14 @@ export function createSessionsRouter({ pool, queue, redis, inlineExecutor }) {
       }
 
       const { topic, difficulty, language } = parsed.data;
-      const userId = req.user?.userId || parsed.data.userId || `candidate-${randomUUID().slice(0, 8)}`;
+      const isAuthenticatedAccount = Boolean(req.user?.userId && req.user?.isGuest === false);
+      const userId = req.user?.userId || parsed.data.userId || `guest-${randomUUID().slice(0, 8)}`;
+      const accountId =
+        isAuthenticatedAccount && UUID_REGEX.test(req.user.userId) ? req.user.userId : null;
+      const candidateName =
+        (isAuthenticatedAccount && req.user?.fullName) ||
+        parsed.data.candidateName ||
+        (isAuthenticatedAccount ? 'Candidate' : 'Guest Candidate');
 
       // Pick matching problem spec from knowledge_chunks
       const problemQuery = await pool.query(
@@ -123,14 +145,29 @@ export function createSessionsRouter({ pool, queue, redis, inlineExecutor }) {
         : FALLBACK_PROBLEM;
 
       const insertResult = await pool.query(
-        `INSERT INTO interview_sessions (user_id, topic, difficulty, language, problem_slug, problem_data)
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb)
-         RETURNING id, user_id, topic, difficulty, language, status, current_turn, max_turns, problem_slug, problem_data, created_at`,
-        [userId, topic, difficulty, language, problem.slug, JSON.stringify(problem)]
+        `INSERT INTO interview_sessions (user_id, account_id, candidate_name, topic, difficulty, language, problem_slug, problem_data)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+         RETURNING id, user_id, account_id, candidate_name, topic, difficulty, language, status, current_turn, max_turns, problem_slug, problem_data, created_at`,
+        [
+          userId,
+          accountId,
+          candidateName,
+          topic,
+          difficulty,
+          language,
+          problem.slug,
+          JSON.stringify(problem)
+        ]
       );
 
       const session = insertResult.rows[0];
-      const token = signSessionToken({ userId, sessionId: session.id, role: 'candidate' });
+      const token = signSessionToken({
+        userId,
+        fullName: candidateName,
+        sessionId: session.id,
+        role: 'candidate',
+        isGuest: !isAuthenticatedAccount
+      });
 
       res.status(201).json({
         sessionId: session.id,

@@ -10,6 +10,7 @@ import { createSessionsRouter } from './routes/sessions.js';
 import { createSubmissionsRouter, createRunSampleRouter } from './routes/submissions.js';
 import { createStreamRouter } from './routes/stream.js';
 import { createReviewRouter } from './routes/review.js';
+import { createAuthRouter } from './routes/auth.js';
 import { ensureDatabaseSchema } from './db/ensureSchema.js';
 import { createInlineExecutor } from './services/inlineExecutor.js';
 
@@ -88,6 +89,7 @@ export function createApp({ pool, redis, queue, createSubscriber, corsOrigin, in
     res.json({ status: 'ok', service: 'mockhire-api', timestamp: new Date().toISOString() });
   });
 
+  app.use('/api/auth', createAuthRouter({ pool }));
   app.use(
     '/api/sessions',
     createSessionsRouter({ pool, queue, redis, inlineExecutor: activeInlineExecutor })

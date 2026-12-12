@@ -13,8 +13,27 @@ function resolveInitSqlPath() {
   return candidates.find((p) => fs.existsSync(p)) || null;
 }
 
+const AUTH_MIGRATION_SQL = `
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+CREATE TABLE IF NOT EXISTS users (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    full_name TEXT NOT NULL,
+    email TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    target_role TEXT NOT NULL DEFAULT 'SDE-1',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
+
+ALTER TABLE interview_sessions ADD COLUMN IF NOT EXISTS account_id UUID REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE interview_sessions ADD COLUMN IF NOT EXISTS candidate_name TEXT;
+CREATE INDEX IF NOT EXISTS idx_sessions_account_id ON interview_sessions (account_id);
+`;
+
 /**
- * Ensures PostgreSQL schema, pgvector extension, and seed problems exist on fresh Render DBs.
+ * Ensures PostgreSQL schema, auth tables, pgvector extension, and seed problems exist on startup.
  */
 export async function ensureDatabaseSchema(pool) {
   if (!pool) return;
@@ -22,11 +41,23 @@ export async function ensureDatabaseSchema(pool) {
   try {
     const tableCheck = await pool.query(
       `SELECT to_regclass('public.knowledge_chunks') AS kc_table,
-              to_regclass('public.interview_sessions') AS sess_table`
+              to_regclass('public.interview_sessions') AS sess_table,
+              to_regclass('public.users') AS users_table`
     );
-    const { kc_table: kcTable, sess_table: sessTable } = tableCheck.rows[0] || {};
+    const { kc_table: kcTable, sess_table: sessTable, users_table: usersTable } =
+      tableCheck.rows[0] || {};
 
     if (kcTable && sessTable) {
+      if (!usersTable) {
+        await pool.query(AUTH_MIGRATION_SQL);
+        console.log('[mockhire-api] Applied users table & session profile migration');
+      } else {
+        await pool.query(
+          `ALTER TABLE interview_sessions ADD COLUMN IF NOT EXISTS account_id UUID REFERENCES users(id) ON DELETE SET NULL;
+           ALTER TABLE interview_sessions ADD COLUMN IF NOT EXISTS candidate_name TEXT;`
+        );
+      }
+
       const countRes = await pool.query(`SELECT COUNT(*)::int AS cnt FROM knowledge_chunks`);
       if (countRes.rows[0]?.cnt > 0) {
         return;
@@ -35,7 +66,8 @@ export async function ensureDatabaseSchema(pool) {
 
     const sqlPath = resolveInitSqlPath();
     if (!sqlPath) {
-      console.warn('[mockhire-api] infra/init.sql not found; skipping automatic DB bootstrap');
+      await pool.query(AUTH_MIGRATION_SQL);
+      console.warn('[mockhire-api] infra/init.sql not found; applied auth migration only');
       return;
     }
 
@@ -44,7 +76,6 @@ export async function ensureDatabaseSchema(pool) {
       await pool.query(sql);
       console.log('[mockhire-api] Initialized PostgreSQL schema and seed problems from infra/init.sql');
     } catch (pgvecErr) {
-      // Fallback if managed Postgres does not have pgvector extension installed
       console.warn('[mockhire-api] Full init.sql failed, applying non-pgvector fallback schema:', pgvecErr.message);
       const strippedSql = sql
         .replace(/CREATE EXTENSION IF NOT EXISTS vector;/gi, '')
