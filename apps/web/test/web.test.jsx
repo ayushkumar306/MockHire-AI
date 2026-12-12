@@ -10,6 +10,7 @@ import { AuthModal } from '../src/components/AuthModal.jsx';
 import { CodeEditorPane } from '../src/components/CodeEditorPane.jsx';
 import { ProblemPanel } from '../src/components/ProblemPanel.jsx';
 import { buildApiUrl, getApiBaseUrl } from '../src/config/api.js';
+import App from '../src/App.jsx';
 
 describe('MockHire Web Components', () => {
   it('renders AgentTraceTimeline with node status and adaptive follow-up', () => {
@@ -536,6 +537,128 @@ describe('MockHire Web Components', () => {
       expect(screen.getByText('Course Schedule II')).toBeInTheDocument();
       expect(screen.queryByText('Two Sum')).not.toBeInTheDocument();
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('renders full-screen AuthLandingPage first, enters Guest workspace, and returns on Sign Out', async () => {
+    const store = new Map();
+    const memoryStorage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+      clear: () => store.clear()
+    };
+    const prevDescriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
+    Object.defineProperty(window, 'localStorage', { value: memoryStorage, configurable: true });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ status: 'ok' })
+      })
+    );
+
+    try {
+      render(<App />);
+
+      expect(screen.getByText('Sign In to MockHire AI')).toBeInTheDocument();
+      expect(screen.getByText('Hybrid RAG (pgvector + RRF)')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Live Workspace' })).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Continue as Guest' }));
+
+      expect(await screen.findByText('Live Workspace')).toBeInTheDocument();
+      expect(screen.getByText('Guest Candidate')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Candidate profile menu' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Sign Out' }));
+
+      expect(await screen.findByText('Sign In to MockHire AI')).toBeInTheDocument();
+      expect(screen.queryByText('Live Workspace')).not.toBeInTheDocument();
+    } finally {
+      if (prevDescriptor) {
+        Object.defineProperty(window, 'localStorage', prevDescriptor);
+      } else {
+        delete window.localStorage;
+      }
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('allows signing in from the landing screen, displays candidate name & role in top bar, and signs out', async () => {
+    const store = new Map();
+    const memoryStorage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+      clear: () => store.clear()
+    };
+    const prevDescriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
+    Object.defineProperty(window, 'localStorage', { value: memoryStorage, configurable: true });
+    const fetchMock = vi.fn((url) => {
+      if (String(url).includes('/api/auth/login')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              token: 'jwt-user-token',
+              user: {
+                id: '22222222-2222-2222-2222-222222222222',
+                fullName: 'Ayush Kumar',
+                email: 'ayush@example.com',
+                targetRole: 'Staff Engineer'
+              }
+            })
+        });
+      }
+      if (String(url).includes('/api/auth/me')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              user: {
+                id: '22222222-2222-2222-2222-222222222222',
+                fullName: 'Ayush Kumar',
+                email: 'ayush@example.com',
+                targetRole: 'Staff Engineer'
+              }
+            })
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ status: 'ok' })
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      render(<App />);
+
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ayush@example.com' } });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret123' } });
+      const signInButtons = screen.getAllByRole('button', { name: 'Sign In' });
+      fireEvent.click(signInButtons[signInButtons.length - 1]);
+
+      expect(await screen.findByText('Live Workspace')).toBeInTheDocument();
+      expect(screen.getByText('Ayush Kumar')).toBeInTheDocument();
+      expect(screen.getByText('Staff Engineer')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Candidate profile menu' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Sign Out' }));
+
+      expect(await screen.findByText('Sign In to MockHire AI')).toBeInTheDocument();
+    } finally {
+      if (prevDescriptor) {
+        Object.defineProperty(window, 'localStorage', prevDescriptor);
+      } else {
+        delete window.localStorage;
+      }
       vi.unstubAllGlobals();
     }
   });

@@ -23,13 +23,14 @@ import { CodeEditorPane } from './components/CodeEditorPane.jsx';
 import { AgentTraceTimeline } from './components/AgentTraceTimeline.jsx';
 import { ScorecardModal } from './components/ScorecardModal.jsx';
 import { AnalyticsArchiveView } from './components/AnalyticsArchiveView.jsx';
-import { AuthModal } from './components/AuthModal.jsx';
+import { AuthLandingPage, AuthModal } from './components/AuthModal.jsx';
 import { ProblemPanel } from './components/ProblemPanel.jsx';
 import { useInterviewStream } from './hooks/useInterviewStream.js';
 import { buildApiUrl, getApiBaseUrl } from './config/api.js';
 
 const API_BASE = getApiBaseUrl();
 const AUTH_STORAGE_KEY = 'mockhire_auth';
+const GUEST_STORAGE_KEY = 'mockhire_guest';
 
 const ROLES = [
   { id: 'sde-1', label: 'SDE-1' },
@@ -60,6 +61,15 @@ function loadStoredAuth() {
     return null;
   }
   return null;
+}
+
+function loadStoredGuest() {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage?.getItem(GUEST_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
 }
 
 function getInitials(name) {
@@ -158,6 +168,7 @@ export default function App() {
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState('login');
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
+  const [isGuestMode, setIsGuestMode] = useState(() => !loadStoredAuth() && loadStoredGuest());
   const [role, setRole] = useState(() => {
     const stored = loadStoredAuth();
     return mapTargetRoleToId(stored?.user?.targetRole) || 'sde-1';
@@ -252,8 +263,10 @@ export default function App() {
         if (err?.message === 'SESSION_EXPIRED') {
           setAuthToken(null);
           setCurrentUser(null);
+          setIsGuestMode(false);
           try {
             window.localStorage?.removeItem(AUTH_STORAGE_KEY);
+            window.localStorage?.removeItem(GUEST_STORAGE_KEY);
           } catch {
             // ignore
           }
@@ -309,14 +322,19 @@ export default function App() {
     sessionStatus === 'ACTIVE' &&
     Object.values(nodeStates || {}).some((n) => n?.status === 'running');
 
+  const hasEnteredWorkspace = Boolean(currentUser || isGuestMode);
+
   const handleAuthSuccess = ({ token: nextAuthToken, user }) => {
     setAuthToken(nextAuthToken);
     setCurrentUser(user);
+    setIsGuestMode(false);
+    setActiveView('workspace');
     const mappedRole = mapTargetRoleToId(user?.targetRole);
     if (mappedRole) {
       setRole(mappedRole);
     }
     try {
+      window.localStorage?.removeItem(GUEST_STORAGE_KEY);
       window.localStorage?.setItem(
         AUTH_STORAGE_KEY,
         JSON.stringify({ token: nextAuthToken, user })
@@ -327,16 +345,40 @@ export default function App() {
     addToast('success', `Signed in as ${user?.fullName || user?.email}`);
   };
 
-  const handleSignOut = () => {
+  const handleContinueGuest = () => {
     setAuthToken(null);
     setCurrentUser(null);
-    setIsProfileMenuOpen(false);
+    setIsGuestMode(true);
+    setActiveView('workspace');
     try {
       window.localStorage?.removeItem(AUTH_STORAGE_KEY);
+      window.localStorage?.setItem(GUEST_STORAGE_KEY, 'true');
     } catch {
       // ignore storage errors
     }
-    addToast('info', 'Signed out · switched to Guest mode');
+    addToast('info', 'Continuing in Guest mode');
+  };
+
+  const handleSignOut = () => {
+    setAuthToken(null);
+    setCurrentUser(null);
+    setIsGuestMode(false);
+    setIsProfileMenuOpen(false);
+    setSessionId(null);
+    setToken(null);
+    setProblem(null);
+    setSessionStatus('ACTIVE');
+    setArchivedScorecard(null);
+    setResumedScorecard(null);
+    setSampleTestResults(null);
+    setErrorBanner(null);
+    resetStream();
+    try {
+      window.localStorage?.removeItem(AUTH_STORAGE_KEY);
+      window.localStorage?.removeItem(GUEST_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
   };
 
   const handleStartSession = async (overrideParams = null) => {
@@ -574,6 +616,17 @@ export default function App() {
     warning: 'border-warning/40 bg-warning-container text-on-warning-container',
     success: 'border-success/40 bg-success-container text-on-success-container'
   };
+
+  if (!hasEnteredWorkspace) {
+    return (
+      <AuthLandingPage
+        apiBase={API_BASE}
+        apiWarmState={apiWarmState}
+        onAuthSuccess={handleAuthSuccess}
+        onContinueGuest={handleContinueGuest}
+      />
+    );
+  }
 
   return (
     <div className="ambient-mesh mx-auto flex min-h-screen w-full max-w-[1640px] flex-col gap-gutter-md bg-surface p-gutter-md text-on-surface">
@@ -898,17 +951,63 @@ export default function App() {
               )}
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setAuthModalMode('login');
-                setIsAuthModalOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 rounded border border-outline-variant bg-surface-container-high px-gutter-md py-gutter-xs text-[12px] font-medium text-on-surface transition-colors hover:border-primary/50 hover:bg-surface-container-highest"
-            >
-              <LogIn className="h-3.5 w-3.5 text-primary-bright" />
-              <span>Sign In</span>
-            </button>
+            <div className="relative">
+              <button
+                type="button"
+                aria-label="Candidate profile menu"
+                aria-expanded={isProfileMenuOpen}
+                onClick={() => setIsProfileMenuOpen((prev) => !prev)}
+                className="inline-flex items-center gap-2 rounded-full border border-outline-variant bg-surface-container-high/90 py-1 pl-1.5 pr-2.5 text-left transition hover:border-primary/50 hover:bg-surface-container-highest"
+              >
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-surface-container-highest font-mono text-[10px] font-semibold text-on-surface-variant">
+                  G
+                </span>
+                <span className="hidden flex-col leading-tight sm:flex">
+                  <span className="text-[11px] font-medium text-on-surface">Guest Candidate</span>
+                  <span className="font-mono text-[9px] text-on-surface-variant">
+                    {ROLES.find((r) => r.id === role)?.label || 'SDE-1'}
+                  </span>
+                </span>
+                <ChevronDown className="h-3.5 w-3.5 text-on-surface-variant" />
+              </button>
+
+              {isProfileMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Guest account options"
+                  className="absolute right-0 mt-2 w-60 rounded-xl border border-white/10 bg-[#0B101D]/95 p-3 shadow-2xl backdrop-blur-xl"
+                >
+                  <div className="border-b border-white/10 pb-2.5">
+                    <p className="text-xs font-semibold text-slate-100">Guest Mode</p>
+                    <p className="mt-0.5 text-[11px] text-slate-400">
+                      Sign in to save scorecards and filter your personal session archive.
+                    </p>
+                  </div>
+                  <div className="mt-2 flex flex-col gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        setAuthModalMode('login');
+                        setIsAuthModalOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-indigo-300 transition hover:bg-indigo-500/10"
+                    >
+                      <LogIn className="h-3.5 w-3.5" />
+                      <span>Sign In / Create Account</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSignOut}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-rose-300 transition hover:bg-rose-500/10"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </header>
