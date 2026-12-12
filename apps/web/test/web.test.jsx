@@ -211,4 +211,82 @@ describe('MockHire Web Components', () => {
     expect(screen.getByText('Detected Time: O(N)')).toBeInTheDocument();
     expect(screen.getByText('Strong complexity breakdown.')).toBeInTheDocument();
   });
+
+  it('renders ProblemPanel pre-session hero presets and fires onQuickStart', () => {
+    const onQuickStart = vi.fn();
+    render(<ProblemPanel problem={null} onQuickStart={onQuickStart} isStarting={false} />);
+
+    expect(screen.getByText('Hybrid RAG (pgvector+RRF)')).toBeInTheDocument();
+    expect(screen.getByText('Ctrl+Shift+R')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Graph Traversal (BFS/DFS)'));
+    expect(onQuickStart).toHaveBeenCalledWith({
+      role: 'sde-2',
+      topic: 'graphs',
+      difficulty: 'medium'
+    });
+  });
+
+  it('renders inline HITL Mentor Review card in AgentTraceTimeline and submits checklist approval', () => {
+    const onSubmitReview = vi.fn();
+    render(
+      <AgentTraceTimeline
+        connectionStatus="connected"
+        nodeStates={{ hitlGate: { status: 'awaiting_review' } }}
+        testResults={null}
+        followUp={null}
+        interruptData={{ status: 'AWAITING_REVIEW' }}
+        scorecard={null}
+        onSubmitReview={onSubmitReview}
+      />
+    );
+
+    expect(screen.getByText('Mentor HITL Approval Gate')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Inline mentor notes'), {
+      target: { value: 'Great edge-case handling' }
+    });
+    fireEvent.click(screen.getByText('Submit Mentor Approval'));
+
+    expect(onSubmitReview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        approved: true,
+        overrideScore: null,
+        reviewerNotes: expect.stringContaining('Great edge-case handling')
+      })
+    );
+  });
+
+  it('supports difficulty/role filtering and expandable rows in AnalyticsArchiveView', async () => {
+    render(<AnalyticsArchiveView apiBase="" token={null} onSelectSession={vi.fn()} />);
+
+    expect(await screen.findByText('Preferred Language')).toBeInTheDocument();
+    expect(screen.getByText('Average Placement Score')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('Toggle details for Number of Islands'));
+    expect(screen.getByText(/Past Submission Snapshot/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Staff' }));
+    expect(screen.getByText('Merge Intervals')).toBeInTheDocument();
+  });
+
+  it('triggers onResetCode on Ctrl+Shift+R in CodeEditorPane', () => {
+    const onResetCode = vi.fn();
+    render(
+      <CodeEditorPane
+        problem={{ title: 'Two Sum' }}
+        language="python"
+        onLanguageChange={vi.fn()}
+        code="x"
+        onCodeChange={vi.fn()}
+        onResetCode={onResetCode}
+        onSubmit={vi.fn()}
+        isSubmitting={false}
+        isEvaluating={false}
+        sessionStatus="ACTIVE"
+      />
+    );
+
+    fireEvent.keyDown(window, { key: 'R', ctrlKey: true, shiftKey: true });
+    expect(onResetCode).toHaveBeenCalledTimes(1);
+  });
 });

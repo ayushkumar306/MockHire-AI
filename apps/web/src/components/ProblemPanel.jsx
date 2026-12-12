@@ -1,8 +1,58 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, FileCode2, SlidersHorizontal, Sparkles } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Cpu,
+  Database,
+  FileCode2,
+  Keyboard,
+  Rocket,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles
+} from 'lucide-react';
 
 const INLINE_CODE_REGEX =
   /(`[^`]+`|\b(?:nums1|nums2|nums|target|grid|coins|amount|intervals|solve|O\([^)]+\)|-1|1s|0s)\b|\bm x n\b)/g;
+
+const QUICK_START_PRESETS = [
+  {
+    id: 'sde1-arrays',
+    role: 'sde-1',
+    roleLabel: 'SDE-1',
+    topic: 'arrays',
+    difficulty: 'easy',
+    title: 'Arrays & Hashing Warmup',
+    subtitle: 'Single-pass lookup & edge cases'
+  },
+  {
+    id: 'sde2-graphs',
+    role: 'sde-2',
+    roleLabel: 'SDE-2',
+    topic: 'graphs',
+    difficulty: 'medium',
+    title: 'Graph Traversal (BFS/DFS)',
+    subtitle: 'Connected components & space bounds'
+  },
+  {
+    id: 'staff-dp',
+    role: 'staff',
+    roleLabel: 'Staff',
+    topic: 'dynamic-programming',
+    difficulty: 'hard',
+    title: 'Dynamic Programming',
+    subtitle: 'State compression & recurrence proofs'
+  },
+  {
+    id: 'ml-intervals',
+    role: 'ml-engineer',
+    roleLabel: 'ML Eng',
+    topic: 'intervals',
+    difficulty: 'medium',
+    title: 'Intervals & Scheduling',
+    subtitle: 'Sweep-line sorting & streaming merge'
+  }
+];
 
 /**
  * Formats problem statement text into prose with styled inline code chips.
@@ -32,7 +82,7 @@ export function renderRichDescription(description = '') {
   });
 }
 
-export function ProblemPanel({ problem }) {
+export function ProblemPanel({ problem, onQuickStart, isStarting = false }) {
   const publicTests = (problem?.testCases || []).filter((tc) => tc.isPublic !== false);
   const [activeTab, setActiveTab] = useState(0);
   const [copiedIdx, setCopiedIdx] = useState(null);
@@ -63,7 +113,7 @@ export function ProblemPanel({ problem }) {
       <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
         <div className="flex items-center gap-gutter-sm">
           <h1 className="font-headline text-[18px] font-semibold tracking-tight text-on-surface">
-            {problem?.title || 'Ready for your Technical Interview'}
+            {problem?.title || 'Autonomous Technical Interview Workspace'}
           </h1>
           {problem?.difficulty && (
             <span
@@ -87,31 +137,105 @@ export function ProblemPanel({ problem }) {
         )}
       </div>
 
-      {/* Rich Problem Statement or Onboarding Guide */}
+      {/* Rich Problem Statement OR Pre-Session Developer Hero State */}
       {problem?.description ? (
         <p className="text-[13px] leading-relaxed text-on-surface-variant">
           {renderRichDescription(problem.description)}
         </p>
       ) : (
-        <div className="space-y-gutter-sm rounded-md border border-outline bg-surface-container-low/90 p-gutter-md">
-          <div className="flex items-center gap-1.5 text-[13px] font-medium text-on-surface">
-            <Sparkles className="h-4 w-4 text-primary-bright" />
-            <span>How MockHire AI works</span>
+        <div className="space-y-gutter-md">
+          <div className="rounded-md border border-primary/25 bg-gradient-to-br from-surface-container-low via-surface-container-low to-primary-container/30 p-gutter-md">
+            <div className="flex items-center gap-1.5 text-[13px] font-medium text-on-surface">
+              <Sparkles className="h-4 w-4 text-primary-bright" />
+              <span>Launch an Adaptive Coding &amp; Architecture Interview</span>
+            </div>
+            <p className="mt-1 text-[12px] leading-relaxed text-on-surface-variant">
+              Write solutions in Python 3, C++20, or Java 21, execute against hidden test suites,
+              and receive real-time LangGraph follow-up probes and HITL rubric calibration.
+            </p>
+
+            {/* Architecture Status Badges */}
+            <div className="mt-gutter-md flex flex-wrap gap-gutter-xs">
+              <span className="inline-flex items-center gap-1 rounded border border-outline bg-surface-container-high px-2 py-0.5 font-mono text-[10px] text-on-surface-variant">
+                <Database className="h-3 w-3 text-primary-bright" />
+                Hybrid RAG (pgvector+RRF)
+              </span>
+              <span className="inline-flex items-center gap-1 rounded border border-outline bg-surface-container-high px-2 py-0.5 font-mono text-[10px] text-on-surface-variant">
+                <ShieldCheck className="h-3 w-3 text-success" />
+                Sandbox Engine
+              </span>
+              <span className="inline-flex items-center gap-1 rounded border border-outline bg-surface-container-high px-2 py-0.5 font-mono text-[10px] text-on-surface-variant">
+                <Cpu className="h-3 w-3 text-secondary" />
+                LangGraph SSE
+              </span>
+            </div>
           </div>
-          <ol className="list-inside list-decimal space-y-1 text-[12px] text-on-surface-variant">
-            <li>Choose your target role, topic, and difficulty in the top command bar.</li>
-            <li>
-              Click <strong>Start Interview</strong> to fetch a challenge via Hybrid RAG and connect
-              live telemetry.
-            </li>
-            <li>
-              Write your solution in Python, C++20, or Java 21 and press{' '}
-              <code className="rounded border border-outline bg-surface-container-high px-1 py-0.5 font-mono text-[11px] text-primary-bright">
+
+          {/* Role/Topic Quick-Start Preset Cards */}
+          <div>
+            <div className="mb-gutter-xs flex items-center justify-between font-mono text-[11px] uppercase tracking-wider text-on-surface-muted">
+              <span>Quick-Start Interview Presets</span>
+              <Rocket className="h-3.5 w-3.5 text-primary-bright" />
+            </div>
+            <div className="grid grid-cols-1 gap-gutter-sm sm:grid-cols-2">
+              {QUICK_START_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  disabled={isStarting}
+                  onClick={() =>
+                    onQuickStart?.({
+                      role: preset.role,
+                      topic: preset.topic,
+                      difficulty: preset.difficulty
+                    })
+                  }
+                  className="group flex flex-col items-start gap-1 rounded-md border border-outline bg-surface-container-low p-gutter-sm text-left transition-all duration-150 hover:border-primary/50 hover:bg-surface-container-high/70 disabled:opacity-50"
+                >
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="font-mono text-[10px] uppercase text-primary-bright">
+                      {preset.roleLabel} · {preset.topic}
+                    </span>
+                    <span
+                      className={`rounded-sm px-1.5 py-0.5 font-mono text-[9px] uppercase ${
+                        preset.difficulty === 'easy'
+                          ? 'bg-success-container text-on-success-container'
+                          : preset.difficulty === 'medium'
+                            ? 'bg-warning-container text-on-warning-container'
+                            : 'bg-error-container text-on-error-container'
+                      }`}
+                    >
+                      {preset.difficulty}
+                    </span>
+                  </div>
+                  <div className="text-[12px] font-medium text-on-surface group-hover:text-white">
+                    {preset.title}
+                  </div>
+                  <div className="text-[11px] text-on-surface-muted">{preset.subtitle}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Keyboard Shortcut Hints */}
+          <div className="flex flex-wrap items-center gap-gutter-md rounded border border-outline bg-surface-container-low/80 px-gutter-md py-gutter-xs font-mono text-[11px] text-on-surface-variant">
+            <span className="inline-flex items-center gap-1 text-on-surface">
+              <Keyboard className="h-3.5 w-3.5 text-primary-bright" />
+              Shortcuts:
+            </span>
+            <span>
+              <kbd className="rounded border border-outline-variant bg-surface-container-high px-1.5 py-0.5 text-[10px] text-on-surface">
                 Ctrl+Enter
-              </code>{' '}
-              to evaluate.
-            </li>
-          </ol>
+              </kbd>{' '}
+              Run &amp; Submit
+            </span>
+            <span>
+              <kbd className="rounded border border-outline-variant bg-surface-container-high px-1.5 py-0.5 text-[10px] text-on-surface">
+                Ctrl+Shift+R
+              </kbd>{' '}
+              Reset Code
+            </span>
+          </div>
         </div>
       )}
 

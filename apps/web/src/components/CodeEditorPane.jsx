@@ -52,9 +52,12 @@ export function CodeEditorPane({
         if (!isSubmitting && !isEvaluating && sessionStatus === 'ACTIVE' && problem) {
           onSubmit();
         }
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        onResetCode?.();
       }
     },
-    [isSubmitting, isEvaluating, sessionStatus, problem, onSubmit]
+    [isSubmitting, isEvaluating, sessionStatus, problem, onSubmit, onResetCode]
   );
 
   useEffect(() => {

@@ -8,6 +8,7 @@ import {
   Loader2,
   MessageSquareWarning,
   ShieldAlert,
+  ShieldCheck,
   Terminal
 } from 'lucide-react';
 
@@ -55,14 +56,30 @@ function StatusBadge({ status, durationLabel }) {
   return <span className="font-mono text-[11px] text-on-surface-muted">Pending</span>;
 }
 
+const RUBRIC_CHECKLIST = [
+  { id: 'complexity', label: 'Optimal Time & Space Verified' },
+  { id: 'edgeCases', label: 'Boundary & Edge Cases Covered' },
+  { id: 'cleanCode', label: 'Clean Modular Code Style' }
+];
+
 export function AgentTraceTimeline({
   connectionStatus,
   nodeStates,
   testResults,
   followUp,
+  interruptData = null,
+  scorecard = null,
+  onSubmitReview,
+  isSubmittingReview = false,
   events = []
 }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [mentorNotes, setMentorNotes] = useState('');
+  const [checkedItems, setCheckedItems] = useState({
+    complexity: true,
+    edgeCases: true,
+    cleanCode: true
+  });
   const hasRunningNode = Object.values(nodeStates || {}).some((s) => s?.status === 'running');
 
   useEffect(() => {
@@ -127,6 +144,76 @@ export function AgentTraceTimeline({
             {followUp.prompt}
           </p>
         </div>
+      )}
+
+      {/* Interactive HITL Mentor Review Card */}
+      {interruptData && !scorecard && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const checkedSummary = RUBRIC_CHECKLIST.filter((c) => checkedItems[c.id])
+              .map((c) => c.label)
+              .join(', ');
+            const combinedNotes = [mentorNotes.trim(), checkedSummary ? `Checklist: ${checkedSummary}` : '']
+              .filter(Boolean)
+              .join(' | ');
+            onSubmitReview?.({
+              approved: true,
+              overrideScore: null,
+              reviewerNotes: combinedNotes
+            });
+          }}
+          className="rounded-md border border-warning/50 bg-warning-container/20 p-gutter-md shadow-[0_0_24px_-6px_rgba(245,158,11,0.3)]"
+        >
+          <div className="flex items-center justify-between gap-gutter-sm">
+            <div className="flex items-center gap-gutter-xs text-[12px] font-semibold text-on-warning-container">
+              <ShieldCheck className="h-4 w-4 text-warning" />
+              <span>Mentor HITL Approval Gate</span>
+            </div>
+            <span className="rounded-sm bg-warning-container px-2 py-0.5 font-mono text-[10px] font-medium text-on-warning-container">
+              ACTION REQUIRED
+            </span>
+          </div>
+
+          <div className="mt-gutter-sm space-y-1.5">
+            {RUBRIC_CHECKLIST.map((item) => (
+              <label
+                key={item.id}
+                className="flex cursor-pointer items-center gap-2 text-[12px] text-on-surface"
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(checkedItems[item.id])}
+                  onChange={(e) =>
+                    setCheckedItems((prev) => ({ ...prev, [item.id]: e.target.checked }))
+                  }
+                  className="h-3.5 w-3.5 rounded border-outline-variant bg-surface-container-low text-primary focus:ring-primary"
+                />
+                <span>{item.label}</span>
+              </label>
+            ))}
+          </div>
+
+          <input
+            type="text"
+            value={mentorNotes}
+            onChange={(e) => setMentorNotes(e.target.value)}
+            placeholder="Optional mentor calibration notes..."
+            aria-label="Inline mentor notes"
+            className="mt-gutter-sm w-full rounded border border-outline-variant bg-surface-container-low px-gutter-sm py-1.5 text-[12px] text-on-surface placeholder-on-surface-muted focus:border-warning focus:outline-none"
+          />
+
+          <div className="mt-gutter-sm flex justify-end">
+            <button
+              type="submit"
+              disabled={isSubmittingReview}
+              className="inline-flex items-center gap-1.5 rounded bg-gradient-to-r from-success-container to-primary px-gutter-md py-1.5 text-[12px] font-medium text-on-primary transition-opacity hover:opacity-95 disabled:opacity-50"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span>{isSubmittingReview ? 'Submitting...' : 'Submit Mentor Approval'}</span>
+            </button>
+          </div>
+        </form>
       )}
 
       {/* Vertical Timeline Rail */}

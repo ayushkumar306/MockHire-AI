@@ -1,8 +1,11 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
+  AlertCircle,
   Award,
+  CheckCircle2,
   ChevronRight,
   Clock,
+  Info,
   Loader2,
   Lock,
   PlusCircle,
@@ -128,6 +131,15 @@ export default function App() {
   const [errorBanner, setErrorBanner] = useState(null);
   const [apiWarmState, setApiWarmState] = useState('warming');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [toasts, setToasts] = useState([]);
+
+  const addToast = useCallback((tone, message) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, tone, message }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
 
   const {
     connectionStatus,
@@ -175,8 +187,9 @@ export default function App() {
     if (scorecard) {
       setSessionStatus('COMPLETED');
       setIsModalOpen(true);
+      addToast('success', `Scorecard finalized · ${scorecard.overallScore}/100`);
     }
-  }, [scorecard]);
+  }, [scorecard, addToast]);
 
   const liveBadge = useMemo(
     () => deriveLiveStatus({ sessionId, sessionStatus, isSubmitting, nodeStates }),
@@ -188,7 +201,14 @@ export default function App() {
     sessionStatus === 'ACTIVE' &&
     Object.values(nodeStates || {}).some((n) => n?.status === 'running');
 
-  const handleStartSession = async () => {
+  const handleStartSession = async (overrideParams = null) => {
+    const targetRole = overrideParams?.role || role;
+    const targetTopic = overrideParams?.topic || topic;
+    const targetDifficulty = overrideParams?.difficulty || difficulty;
+    if (overrideParams?.role) setRole(overrideParams.role);
+    if (overrideParams?.topic) setTopic(overrideParams.topic);
+    if (overrideParams?.difficulty) setDifficulty(overrideParams.difficulty);
+
     setErrorBanner(null);
     setIsStarting(true);
     setActiveView('workspace');
@@ -199,10 +219,10 @@ export default function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          topic,
-          difficulty,
+          topic: targetTopic,
+          difficulty: targetDifficulty,
           language,
-          userId: `${role}-candidate`
+          userId: `${targetRole}-candidate`
         })
       });
       const data = await parseApiResponse(res, 'Failed to initialize session');
@@ -215,8 +235,10 @@ export default function App() {
       setCode(
         data.problem?.starterCode?.[language] || DEFAULT_STARTER_TEMPLATES[language] || ''
       );
+      addToast('success', `Interview started · ${data.problem?.title || targetTopic}`);
     } catch (err) {
       setErrorBanner(err.message);
+      addToast('error', err.message);
     } finally {
       setIsStarting(false);
     }
@@ -250,8 +272,10 @@ export default function App() {
       });
       await parseApiResponse(res, 'Code submission failed');
       setApiWarmState('warm');
+      addToast('info', 'Submission queued for sandbox evaluation');
     } catch (err) {
       setErrorBanner(err.message);
+      addToast('error', err.message);
     } finally {
       setIsSubmitting(false);
     }
@@ -272,8 +296,10 @@ export default function App() {
       });
       await parseApiResponse(res, 'Review submission failed');
       setIsModalOpen(false);
+      addToast('info', 'Mentor review submitted · finalizing scorecard');
     } catch (err) {
       setErrorBanner(err.message);
+      addToast('error', err.message);
     } finally {
       setIsSubmittingReview(false);
     }
@@ -288,7 +314,7 @@ export default function App() {
   };
 
   return (
-    <div className="ambient-mesh flex min-h-screen flex-col gap-gutter-md bg-surface p-gutter-md text-on-surface">
+    <div className="ambient-mesh mx-auto flex min-h-screen w-full max-w-[1640px] flex-col gap-gutter-md bg-surface p-gutter-md text-on-surface">
       {/* 1. Floating Glass Top Command Bar */}
       <header className="z-20 flex min-h-[56px] w-full flex-wrap items-center justify-between gap-gutter-md rounded-pane border border-outline/80 bg-surface-container/75 px-gutter-lg py-gutter-sm shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-xl">
         {/* Left: Neural-Node Logo + Navigation + Live Status Badge */}
@@ -475,7 +501,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={handleStartSession}
+            onClick={() => handleStartSession()}
             disabled={isStarting}
             className="inline-flex items-center gap-gutter-xs rounded bg-primary px-gutter-md py-gutter-xs text-[12px] font-medium text-on-primary transition-colors duration-150 hover:bg-primary-bright disabled:opacity-50"
           >
@@ -534,7 +560,11 @@ export default function App() {
         <main className="grid flex-1 grid-cols-1 gap-gutter-md lg:grid-cols-12">
           {/* Left Pane (42%): Problem Spec + LangGraph Live Execution Trace */}
           <section className="flex flex-col gap-gutter-md lg:col-span-5">
-            <ProblemPanel problem={problem} />
+            <ProblemPanel
+              problem={problem}
+              onQuickStart={handleStartSession}
+              isStarting={isStarting}
+            />
 
             <div className="flex-1 min-h-[380px]">
               <AgentTraceTimeline
@@ -542,6 +572,10 @@ export default function App() {
                 nodeStates={nodeStates}
                 testResults={testResults}
                 followUp={followUp}
+                interruptData={interruptData}
+                scorecard={scorecard}
+                onSubmitReview={handleSubmitReview}
+                isSubmittingReview={isSubmittingReview}
                 events={events}
               />
             </div>
@@ -565,6 +599,46 @@ export default function App() {
             />
           </div>
         </main>
+      )}
+
+      {/* Non-blocking Toast Notification Stack */}
+      {toasts.length > 0 && (
+        <div
+          aria-live="polite"
+          className="fixed bottom-4 right-4 z-50 flex w-full max-w-sm flex-col gap-2 px-4 sm:px-0"
+        >
+          {toasts.map((toast) => (
+            <div
+              key={toast.id}
+              className={`flex items-center justify-between gap-2 rounded-md border px-gutter-md py-gutter-sm font-mono text-[12px] shadow-xl backdrop-blur-xl ${
+                toast.tone === 'success'
+                  ? 'border-success/40 bg-success-container/90 text-on-success-container'
+                  : toast.tone === 'error'
+                    ? 'border-error/40 bg-error-container/90 text-on-error-container'
+                    : 'border-primary/40 bg-surface-container/95 text-on-surface'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                {toast.tone === 'success' ? (
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
+                ) : toast.tone === 'error' ? (
+                  <AlertCircle className="h-4 w-4 shrink-0 text-error" />
+                ) : (
+                  <Info className="h-4 w-4 shrink-0 text-primary-bright" />
+                )}
+                <span>{toast.message}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss notification"
+                onClick={() => setToasts((prev) => prev.filter((t) => t.id !== toast.id))}
+                className="rounded p-0.5 opacity-75 hover:opacity-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
       )}
 
       <ScorecardModal

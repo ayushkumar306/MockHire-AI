@@ -1,11 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Activity, CheckCircle2, Database, Search, ShieldCheck, TrendingUp } from 'lucide-react';
+import {
+  Activity,
+  CheckCircle2,
+  ChevronDown,
+  Code2,
+  Database,
+  Search,
+  TrendingUp
+} from 'lucide-react';
 import { buildApiUrl, getApiBaseUrl } from '../config/api.js';
 
 const SAMPLE_SESSIONS = [
   {
     sessionId: 'MH-2026-849',
     userId: 'Alex Rivera · SDE-1',
+    role: 'sde-1',
     topic: 'graphs',
     difficulty: 'medium',
     language: 'python',
@@ -15,6 +24,7 @@ const SAMPLE_SESSIONS = [
     totalCount: 3,
     executionTimeMs: 48,
     hitlDecision: 'approved',
+    codeSnippet: 'def solve(grid):\n    # Iterative BFS with O(min(M, N)) queue\n    return islands',
     scorecard: {
       overallScore: 88,
       dimensions: { correctness: 92, optimality: 86, codeQuality: 89, edgeCaseHandling: 85 },
@@ -35,6 +45,7 @@ const SAMPLE_SESSIONS = [
   {
     sessionId: 'MH-2026-845',
     userId: 'Priya Nair · SDE-2',
+    role: 'sde-2',
     topic: 'arrays',
     difficulty: 'medium',
     language: 'cpp',
@@ -44,6 +55,7 @@ const SAMPLE_SESSIONS = [
     totalCount: 5,
     executionTimeMs: 62,
     hitlDecision: 'approved',
+    codeSnippet: 'class LRUCache {\n  unordered_map<int, list<pair<int,int>>::iterator> cache;\n};',
     scorecard: {
       overallScore: 91,
       dimensions: { correctness: 95, optimality: 92, codeQuality: 90, edgeCaseHandling: 87 },
@@ -63,6 +75,7 @@ const SAMPLE_SESSIONS = [
   {
     sessionId: 'MH-2026-841',
     userId: 'Marcus Chen · SDE-1',
+    role: 'sde-1',
     topic: 'graphs',
     difficulty: 'hard',
     language: 'java',
@@ -72,6 +85,7 @@ const SAMPLE_SESSIONS = [
     totalCount: 5,
     executionTimeMs: 118,
     hitlDecision: 'revision',
+    codeSnippet: 'class Solution {\n  public List<List<String>> solve(...) { /* BFS layer map */ }\n}',
     scorecard: {
       overallScore: 74,
       dimensions: { correctness: 80, optimality: 68, codeQuality: 78, edgeCaseHandling: 70 },
@@ -91,6 +105,7 @@ const SAMPLE_SESSIONS = [
   {
     sessionId: 'MH-2026-838',
     userId: 'Elena Rostova · Staff',
+    role: 'staff',
     topic: 'intervals',
     difficulty: 'hard',
     language: 'python',
@@ -100,6 +115,7 @@ const SAMPLE_SESSIONS = [
     totalCount: 4,
     executionTimeMs: 54,
     hitlDecision: 'approved',
+    codeSnippet: 'def solve(intervals):\n    intervals.sort(key=lambda x: x[0])\n    return merged',
     scorecard: {
       overallScore: 95,
       dimensions: { correctness: 100, optimality: 95, codeQuality: 94, edgeCaseHandling: 91 },
@@ -118,9 +134,10 @@ const SAMPLE_SESSIONS = [
   },
   {
     sessionId: 'MH-2026-832',
-    userId: 'Devon Brooks · SDE-1',
+    userId: 'Devon Brooks · ML Eng',
+    role: 'ml-engineer',
     topic: 'dynamic-programming',
-    difficulty: 'medium',
+    difficulty: 'easy',
     language: 'python',
     status: 'COMPLETED',
     problemTitle: 'Coin Change',
@@ -128,6 +145,7 @@ const SAMPLE_SESSIONS = [
     totalCount: 3,
     executionTimeMs: 41,
     hitlDecision: 'approved',
+    codeSnippet: 'def solve(coins, amount):\n    dp = [amount + 1] * (amount + 1)\n    return dp[amount]',
     scorecard: {
       overallScore: 82,
       dimensions: { correctness: 90, optimality: 82, codeQuality: 80, edgeCaseHandling: 76 },
@@ -146,16 +164,26 @@ const SAMPLE_SESSIONS = [
   }
 ];
 
+function inferRole(userId = '') {
+  const lower = userId.toLowerCase();
+  if (lower.includes('staff')) return 'staff';
+  if (lower.includes('ml')) return 'ml-engineer';
+  if (lower.includes('sde-2')) return 'sde-2';
+  return 'sde-1';
+}
+
 function normalizeSession(raw) {
   const sc = raw.scorecard || null;
   const approved = sc?.reviewerApproval?.approved;
   const hitlDecision =
     raw.hitlDecision ||
     (raw.status === 'AWAITING_REVIEW' || approved === false ? 'revision' : 'approved');
+  const userId = raw.userId || raw.user_id || 'Candidate';
 
   return {
     sessionId: raw.sessionId || raw.id,
-    userId: raw.userId || raw.user_id || 'Candidate',
+    userId,
+    role: raw.role || inferRole(userId),
     topic: raw.topic || 'arrays',
     difficulty: raw.difficulty || 'medium',
     language: raw.language || 'python',
@@ -165,6 +193,7 @@ function normalizeSession(raw) {
     totalCount: raw.totalCount ?? sc?.totalCount ?? 0,
     executionTimeMs: raw.executionTimeMs ?? sc?.executionTimeMs ?? 0,
     hitlDecision,
+    codeSnippet: raw.codeSnippet || `// ${raw.language || 'python'} submission evaluated in sandbox`,
     scorecard: sc || {
       overallScore: 0,
       dimensions: { correctness: 0, optimality: 0, codeQuality: 0, edgeCaseHandling: 0 },
@@ -179,12 +208,21 @@ function normalizeSession(raw) {
   };
 }
 
+const LANGUAGE_LABELS = {
+  python: 'Python 3',
+  cpp: 'C++20',
+  java: 'Java 21'
+};
+
 export function AnalyticsArchiveView({ apiBase = getApiBaseUrl(), token = null, onSelectSession }) {
   const [sessions, setSessions] = useState(SAMPLE_SESSIONS);
   const [dataSource, setDataSource] = useState('sample');
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [difficultyFilter, setDifficultyFilter] = useState('all');
+  const [roleFilter, setRoleFilter] = useState('all');
+  const [expandedIds, setExpandedIds] = useState({});
 
   useEffect(() => {
     let cancelled = false;
@@ -224,15 +262,17 @@ export function AnalyticsArchiveView({ apiBase = getApiBaseUrl(), token = null, 
   const filteredSessions = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     return sessions.filter((s) => {
-      const matchesFilter = statusFilter === 'all' || s.hitlDecision === statusFilter;
+      const matchesStatus = statusFilter === 'all' || s.hitlDecision === statusFilter;
+      const matchesDifficulty = difficultyFilter === 'all' || s.difficulty === difficultyFilter;
+      const matchesRole = roleFilter === 'all' || s.role === roleFilter;
       const matchesText =
         !q ||
         String(s.sessionId).toLowerCase().includes(q) ||
         String(s.userId).toLowerCase().includes(q) ||
         String(s.problemTitle).toLowerCase().includes(q);
-      return matchesFilter && matchesText;
+      return matchesStatus && matchesDifficulty && matchesRole && matchesText;
     });
-  }, [sessions, searchQuery, statusFilter]);
+  }, [sessions, searchQuery, statusFilter, difficultyFilter, roleFilter]);
 
   const metrics = useMemo(() => {
     const total = sessions.length;
@@ -242,32 +282,33 @@ export function AnalyticsArchiveView({ apiBase = getApiBaseUrl(), token = null, 
     const totalTests = sessions.reduce((acc, s) => acc + (s.totalCount || 0), 0);
     const passedTests = sessions.reduce((acc, s) => acc + (s.passedCount || 0), 0);
     const passRate = totalTests > 0 ? ((passedTests / totalTests) * 100).toFixed(1) : '0.0';
-    const approvedCount = sessions.filter((s) => s.hitlDecision === 'approved').length;
-    const approvalRate = total > 0 ? ((approvedCount / total) * 100).toFixed(1) : '0.0';
-    return { total, avgScore, passRate, approvalRate };
+
+    const langCounts = {};
+    sessions.forEach((s) => {
+      const lang = s.language || 'python';
+      langCounts[lang] = (langCounts[lang] || 0) + 1;
+    });
+    const preferredLangKey =
+      Object.entries(langCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || 'python';
+    const preferredLanguage = LANGUAGE_LABELS[preferredLangKey] || preferredLangKey;
+
+    return { total, avgScore, passRate, preferredLanguage };
   }, [sessions]);
 
-  const topicMastery = useMemo(() => {
-    const defaults = [
-      { label: 'Graph Traversal & BFS/DFS', pct: 89, color: 'bg-success' },
-      { label: 'Arrays & Hash Maps', pct: 86, color: 'bg-primary-bright' },
-      { label: 'Distributed Scale Probes', pct: 82, color: 'bg-secondary' },
-      { label: 'Dynamic Programming', pct: 76, color: 'bg-primary' },
-      { label: 'Intervals & Scheduling', pct: 84, color: 'bg-warning' }
-    ];
-    return defaults;
-  }, []);
+  const toggleExpanded = (sessionId) => {
+    setExpandedIds((prev) => ({ ...prev, [sessionId]: !prev[sessionId] }));
+  };
 
   return (
     <div className="flex flex-1 flex-col gap-gutter-md">
-      {/* Top KPI Metric Strip */}
+      {/* Top Summary KPI Cards */}
       <section
         aria-label="Key interview cohort metrics"
         className="grid grid-cols-1 items-stretch gap-gutter-md sm:grid-cols-2 lg:grid-cols-4"
       >
-        <article className="flex h-full flex-col justify-between gap-gutter-sm rounded-pane border border-outline bg-surface-container/80 p-gutter-lg backdrop-blur-lg">
+        <article className="flex h-full flex-col justify-between gap-gutter-sm rounded-pane border border-outline/80 bg-surface-container/75 p-gutter-lg backdrop-blur-xl">
           <div className="flex items-center justify-between">
-            <span className="text-[12px] font-medium text-on-surface-variant">Sessions Indexed</span>
+            <span className="text-[12px] font-medium text-on-surface-variant">Total Sessions</span>
             <Activity className="h-4 w-4 text-primary-bright" />
           </div>
           <div className="flex items-baseline justify-between gap-gutter-sm">
@@ -280,10 +321,10 @@ export function AnalyticsArchiveView({ apiBase = getApiBaseUrl(), token = null, 
           </div>
         </article>
 
-        <article className="flex h-full flex-col justify-between gap-gutter-sm rounded-pane border border-outline bg-surface-container/80 p-gutter-lg backdrop-blur-lg">
+        <article className="flex h-full flex-col justify-between gap-gutter-sm rounded-pane border border-outline/80 bg-surface-container/75 p-gutter-lg backdrop-blur-xl">
           <div className="flex items-center justify-between">
             <span className="text-[12px] font-medium text-on-surface-variant">
-              Mean Readiness Score
+              Average Placement Score
             </span>
             <TrendingUp className="h-4 w-4 text-success" />
           </div>
@@ -296,40 +337,38 @@ export function AnalyticsArchiveView({ apiBase = getApiBaseUrl(), token = null, 
           </div>
         </article>
 
-        <article className="flex h-full flex-col justify-between gap-gutter-sm rounded-pane border border-outline bg-surface-container/80 p-gutter-lg backdrop-blur-lg">
+        <article className="flex h-full flex-col justify-between gap-gutter-sm rounded-pane border border-outline/80 bg-surface-container/75 p-gutter-lg backdrop-blur-xl">
           <div className="flex items-center justify-between">
-            <span className="text-[12px] font-medium text-on-surface-variant">
-              Sandbox Pass Rate
-            </span>
+            <span className="text-[12px] font-medium text-on-surface-variant">Pass Rate</span>
             <CheckCircle2 className="h-4 w-4 text-success" />
           </div>
           <div className="flex items-baseline justify-between gap-gutter-sm">
             <span className="font-headline text-[22px] font-semibold tabular-nums text-on-surface">
               {metrics.passRate}%
             </span>
-            <span className="font-mono text-[11px] text-on-surface-variant">Docker Ephemeral</span>
+            <span className="font-mono text-[11px] text-on-surface-variant">Sandbox Verified</span>
           </div>
         </article>
 
-        <article className="flex h-full flex-col justify-between gap-gutter-sm rounded-pane border border-outline bg-surface-container/80 p-gutter-lg backdrop-blur-lg">
+        <article className="flex h-full flex-col justify-between gap-gutter-sm rounded-pane border border-outline/80 bg-surface-container/75 p-gutter-lg backdrop-blur-xl">
           <div className="flex items-center justify-between">
             <span className="text-[12px] font-medium text-on-surface-variant">
-              HITL Approval Rate
+              Preferred Language
             </span>
-            <ShieldCheck className="h-4 w-4 text-warning" />
+            <Code2 className="h-4 w-4 text-secondary" />
           </div>
           <div className="flex items-baseline justify-between gap-gutter-sm">
-            <span className="font-headline text-[22px] font-semibold tabular-nums text-on-surface">
-              {metrics.approvalRate}%
+            <span className="font-headline text-[22px] font-semibold text-on-surface">
+              {metrics.preferredLanguage}
             </span>
-            <span className="font-mono text-[11px] text-on-surface-variant">LangGraph Gate</span>
+            <span className="font-mono text-[11px] text-on-surface-variant">Multi-Lang</span>
           </div>
         </article>
       </section>
 
       {/* Middle Analytics Row */}
       <section className="grid grid-cols-1 items-stretch gap-gutter-md lg:grid-cols-12">
-        <article className="flex flex-col justify-between gap-gutter-md rounded-pane border border-outline bg-surface-container/80 p-gutter-lg backdrop-blur-lg lg:col-span-7">
+        <article className="flex flex-col justify-between gap-gutter-md rounded-pane border border-outline/80 bg-surface-container/75 p-gutter-lg backdrop-blur-xl lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
             <div>
               <h2 className="font-headline text-[18px] font-semibold text-on-surface">
@@ -368,7 +407,6 @@ export function AnalyticsArchiveView({ apiBase = getApiBaseUrl(), token = null, 
               <line x1="36" y1="65" x2="624" y2="65" stroke="#1E293B" strokeDasharray="3 3" />
               <line x1="36" y1="110" x2="624" y2="110" stroke="#1E293B" strokeDasharray="3 3" />
               <line x1="36" y1="155" x2="624" y2="155" stroke="#1E293B" />
-
               <text x="0" y="24" fill="#94A3B8" fontSize="11" fontFamily="JetBrains Mono">
                 100
               </text>
@@ -381,7 +419,6 @@ export function AnalyticsArchiveView({ apiBase = getApiBaseUrl(), token = null, 
               <text x="8" y="159" fill="#94A3B8" fontSize="11" fontFamily="JetBrains Mono">
                 40
               </text>
-
               <path
                 d="M 48 92 L 130 82 L 212 74 L 294 64 L 376 68 L 458 54 L 540 48 L 616 42 L 616 155 L 48 155 Z"
                 fill="url(#readinessFill)"
@@ -411,7 +448,7 @@ export function AnalyticsArchiveView({ apiBase = getApiBaseUrl(), token = null, 
           </div>
         </article>
 
-        <article className="flex flex-col justify-between gap-gutter-md rounded-pane border border-outline bg-surface-container/80 p-gutter-lg backdrop-blur-lg lg:col-span-5">
+        <article className="flex flex-col justify-between gap-gutter-md rounded-pane border border-outline/80 bg-surface-container/75 p-gutter-lg backdrop-blur-xl lg:col-span-5">
           <div className="flex items-center justify-between">
             <h2 className="font-headline text-[15px] font-semibold text-on-surface">
               Topic &amp; Competency Mastery
@@ -423,7 +460,13 @@ export function AnalyticsArchiveView({ apiBase = getApiBaseUrl(), token = null, 
           </div>
 
           <div className="flex flex-col gap-gutter-md">
-            {topicMastery.map((item) => (
+            {[
+              { label: 'Graph Traversal & BFS/DFS', pct: 89, color: 'bg-success' },
+              { label: 'Arrays & Hash Maps', pct: 86, color: 'bg-primary-bright' },
+              { label: 'Distributed Scale Probes', pct: 82, color: 'bg-secondary' },
+              { label: 'Dynamic Programming', pct: 76, color: 'bg-primary' },
+              { label: 'Intervals & Scheduling', pct: 84, color: 'bg-warning' }
+            ].map((item) => (
               <div key={item.label} className="flex flex-col gap-gutter-xs">
                 <div className="flex justify-between text-[12px] font-medium">
                   <span className="text-on-surface">{item.label}</span>
@@ -439,7 +482,7 @@ export function AnalyticsArchiveView({ apiBase = getApiBaseUrl(), token = null, 
       </section>
 
       {/* Bottom Section: Session Archive & HITL Audit Table */}
-      <section className="flex flex-col gap-gutter-md rounded-pane border border-outline bg-surface-container/80 p-gutter-lg backdrop-blur-lg">
+      <section className="flex flex-col gap-gutter-md rounded-pane border border-outline/80 bg-surface-container/75 p-gutter-lg backdrop-blur-xl">
         <div className="flex flex-wrap items-center justify-between gap-gutter-md">
           <div className="flex items-center gap-gutter-sm">
             <h2 className="font-headline text-[15px] font-semibold text-on-surface">
@@ -459,10 +502,61 @@ export function AnalyticsArchiveView({ apiBase = getApiBaseUrl(), token = null, 
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Filter by ID, candidate, or problem..."
                 aria-label="Filter session archive"
-                className="w-64 rounded border border-outline-variant bg-surface-container-low py-gutter-xs pl-8 pr-gutter-sm text-[13px] text-on-surface placeholder-on-surface-variant focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                className="w-60 rounded border border-outline-variant bg-surface-container-low py-gutter-xs pl-8 pr-gutter-sm text-[13px] text-on-surface placeholder-on-surface-variant focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               />
             </div>
 
+            {/* Difficulty Filter Pills */}
+            <div
+              className="flex items-center gap-gutter-xs rounded-md border border-outline bg-surface-container-low p-0.5"
+              role="group"
+              aria-label="Filter by difficulty"
+            >
+              {['all', 'easy', 'medium', 'hard'].map((diff) => (
+                <button
+                  key={diff}
+                  type="button"
+                  onClick={() => setDifficultyFilter(diff)}
+                  className={`rounded-sm px-2 py-gutter-xs font-mono text-[11px] capitalize transition-colors ${
+                    difficultyFilter === diff
+                      ? 'border border-outline-variant bg-surface-container-high text-on-surface'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {diff === 'all' ? 'All Levels' : diff}
+                </button>
+              ))}
+            </div>
+
+            {/* Role Filter Pills */}
+            <div
+              className="flex items-center gap-gutter-xs rounded-md border border-outline bg-surface-container-low p-0.5"
+              role="group"
+              aria-label="Filter by role"
+            >
+              {[
+                { id: 'all', label: 'All Roles' },
+                { id: 'sde-1', label: 'SDE-1' },
+                { id: 'sde-2', label: 'SDE-2' },
+                { id: 'staff', label: 'Staff' },
+                { id: 'ml-engineer', label: 'ML' }
+              ].map((roleOpt) => (
+                <button
+                  key={roleOpt.id}
+                  type="button"
+                  onClick={() => setRoleFilter(roleOpt.id)}
+                  className={`rounded-sm px-2 py-gutter-xs font-mono text-[11px] transition-colors ${
+                    roleFilter === roleOpt.id
+                      ? 'border border-outline-variant bg-surface-container-high text-on-surface'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {roleOpt.label}
+                </button>
+              ))}
+            </div>
+
+            {/* HITL Status Pills */}
             <div
               className="flex items-center gap-gutter-xs rounded-md border border-outline bg-surface-container-low p-0.5"
               role="group"
@@ -472,23 +566,20 @@ export function AnalyticsArchiveView({ apiBase = getApiBaseUrl(), token = null, 
                 { id: 'all', label: 'All' },
                 { id: 'approved', label: 'Approved' },
                 { id: 'revision', label: 'Revision' }
-              ].map((pill) => {
-                const active = statusFilter === pill.id;
-                return (
-                  <button
-                    key={pill.id}
-                    type="button"
-                    onClick={() => setStatusFilter(pill.id)}
-                    className={`rounded-sm px-gutter-sm py-gutter-xs font-mono text-[11px] transition-colors ${
-                      active
-                        ? 'border border-outline-variant bg-surface-container-high text-on-surface'
-                        : 'text-on-surface-variant hover:text-on-surface'
-                    }`}
-                  >
-                    {pill.label}
-                  </button>
-                );
-              })}
+              ].map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setStatusFilter(pill.id)}
+                  className={`rounded-sm px-gutter-sm py-gutter-xs font-mono text-[11px] transition-colors ${
+                    statusFilter === pill.id
+                      ? 'border border-outline-variant bg-surface-container-high text-on-surface'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
             </div>
           </div>
         </div>
@@ -500,68 +591,124 @@ export function AnalyticsArchiveView({ apiBase = getApiBaseUrl(), token = null, 
                 <th className="px-gutter-md py-gutter-sm">Session ID</th>
                 <th className="px-gutter-md py-gutter-sm">Candidate</th>
                 <th className="px-gutter-md py-gutter-sm">Problem &amp; Difficulty</th>
+                <th className="px-gutter-md py-gutter-sm">Language</th>
                 <th className="px-gutter-md py-gutter-sm">Sandbox</th>
                 <th className="px-gutter-md py-gutter-sm">Readiness</th>
                 <th className="px-gutter-md py-gutter-sm">HITL Status</th>
-                <th className="px-gutter-md py-gutter-sm text-right">Action</th>
+                <th className="px-gutter-md py-gutter-sm text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-outline text-[13px]">
-              {filteredSessions.map((session) => (
-                <tr
-                  key={session.sessionId}
-                  onClick={() => onSelectSession?.(session)}
-                  className="cursor-pointer transition-colors duration-150 hover:bg-surface-container-high/40"
-                >
-                  <td className="px-gutter-md py-gutter-md font-mono text-[11px] text-on-surface">
-                    #{String(session.sessionId).slice(0, 11)}
-                  </td>
-                  <td className="px-gutter-md py-gutter-md text-on-surface">{session.userId}</td>
-                  <td className="px-gutter-md py-gutter-md text-on-surface">
-                    {session.problemTitle}
-                    <span
-                      className={`ml-2 rounded-sm px-1.5 py-0.5 font-mono text-[10px] uppercase ${
-                        session.difficulty === 'easy'
-                          ? 'bg-success-container text-on-success-container'
-                          : session.difficulty === 'medium'
-                            ? 'bg-warning-container text-on-warning-container'
-                            : 'bg-error-container text-on-error-container'
-                      }`}
+              {filteredSessions.map((session) => {
+                const isExpanded = Boolean(expandedIds[session.sessionId]);
+                return (
+                  <React.Fragment key={session.sessionId}>
+                    <tr
+                      onClick={() => onSelectSession?.(session)}
+                      className="cursor-pointer transition-colors duration-150 hover:bg-surface-container-high/40"
                     >
-                      {session.difficulty}
-                    </span>
-                  </td>
-                  <td className="px-gutter-md py-gutter-md font-mono text-[11px] tabular-nums text-success">
-                    {session.passedCount}/{session.totalCount} · {session.executionTimeMs}ms
-                  </td>
-                  <td className="px-gutter-md py-gutter-md font-mono text-[12px] tabular-nums text-on-surface">
-                    {session.scorecard?.overallScore ?? 0} / 100
-                  </td>
-                  <td className="px-gutter-md py-gutter-md">
-                    {session.hitlDecision === 'revision' ? (
-                      <span className="rounded-sm border border-warning/30 bg-warning-container px-gutter-sm py-0.5 font-mono text-[11px] text-on-warning-container">
-                        Revision / Pending
-                      </span>
-                    ) : (
-                      <span className="rounded-sm border border-success/30 bg-success-container px-gutter-sm py-0.5 font-mono text-[11px] text-on-success-container">
-                        Approved
-                      </span>
+                      <td className="px-gutter-md py-gutter-md font-mono text-[11px] text-on-surface">
+                        #{String(session.sessionId).slice(0, 11)}
+                      </td>
+                      <td className="px-gutter-md py-gutter-md text-on-surface">{session.userId}</td>
+                      <td className="px-gutter-md py-gutter-md text-on-surface">
+                        {session.problemTitle}
+                        <span
+                          className={`ml-2 rounded-sm px-1.5 py-0.5 font-mono text-[10px] uppercase ${
+                            session.difficulty === 'easy'
+                              ? 'bg-success-container text-on-success-container'
+                              : session.difficulty === 'medium'
+                                ? 'bg-warning-container text-on-warning-container'
+                                : 'bg-error-container text-on-error-container'
+                          }`}
+                        >
+                          {session.difficulty}
+                        </span>
+                      </td>
+                      <td className="px-gutter-md py-gutter-md font-mono text-[11px] text-on-surface-variant">
+                        {LANGUAGE_LABELS[session.language] || session.language}
+                      </td>
+                      <td className="px-gutter-md py-gutter-md font-mono text-[11px] tabular-nums text-success">
+                        {session.passedCount}/{session.totalCount} · {session.executionTimeMs}ms
+                      </td>
+                      <td className="px-gutter-md py-gutter-md font-mono text-[12px] tabular-nums text-on-surface">
+                        {session.scorecard?.overallScore ?? 0} / 100
+                      </td>
+                      <td className="px-gutter-md py-gutter-md">
+                        {session.hitlDecision === 'revision' ? (
+                          <span className="rounded-sm border border-warning/30 bg-warning-container px-gutter-sm py-0.5 font-mono text-[11px] text-on-warning-container">
+                            Revision / Pending
+                          </span>
+                        ) : (
+                          <span className="rounded-sm border border-success/30 bg-success-container px-gutter-sm py-0.5 font-mono text-[11px] text-on-success-container">
+                            Approved
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-gutter-md py-gutter-md text-right">
+                        <div className="inline-flex items-center gap-gutter-sm">
+                          <button
+                            type="button"
+                            aria-label={`Toggle details for ${session.problemTitle}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleExpanded(session.sessionId);
+                            }}
+                            className="rounded border border-outline bg-surface-container-high p-1 text-on-surface-variant hover:text-on-surface"
+                          >
+                            <ChevronDown
+                              className={`h-3.5 w-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectSession?.(session);
+                            }}
+                            className="font-mono text-[11px] text-on-primary-container hover:underline"
+                          >
+                            Inspect Scorecard →
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+
+                    {isExpanded && (
+                      <tr className="bg-surface-container/60">
+                        <td colSpan={8} className="px-gutter-lg py-gutter-md">
+                          <div className="grid gap-gutter-md md:grid-cols-2">
+                            <div className="rounded border border-outline bg-surface p-gutter-sm">
+                              <div className="mb-1 font-mono text-[10px] uppercase text-on-surface-muted">
+                                Past Submission Snapshot ({session.language})
+                              </div>
+                              <pre className="overflow-x-auto font-mono text-[11px] text-on-surface">
+                                {session.codeSnippet}
+                              </pre>
+                            </div>
+                            <div className="space-y-1.5 rounded border border-outline bg-surface p-gutter-sm text-[12px]">
+                              <div className="flex items-center justify-between font-mono text-[11px]">
+                                <span className="text-primary-bright">
+                                  Detected: {session.scorecard?.detectedComplexity || 'O(N)'}
+                                </span>
+                                <span className="text-success">
+                                  Optimal: {session.scorecard?.optimalComplexity || 'O(N)'}
+                                </span>
+                              </div>
+                              <p className="text-on-surface-variant">{session.scorecard?.feedback}</p>
+                              {session.scorecard?.reviewerApproval?.reviewerNotes && (
+                                <p className="font-mono text-[11px] text-on-primary-container">
+                                  Mentor Note: {session.scorecard.reviewerApproval.reviewerNotes}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
                     )}
-                  </td>
-                  <td className="px-gutter-md py-gutter-md text-right">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectSession?.(session);
-                      }}
-                      className="font-mono text-[11px] text-on-primary-container hover:underline"
-                    >
-                      Inspect Scorecard →
-                    </button>
-                  </td>
-                </tr>
-              ))}
+                  </React.Fragment>
+                );
+              })}
             </tbody>
           </table>
         </div>
